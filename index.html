@@ -1,0 +1,1432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HydroFlow | Smart Water Management Console</title>
+    <link rel="icon" type="image/svg+xml" href="./assets/images/hydroflow-drop.svg">
+    <link rel="shortcut icon" href="./assets/images/hydroflow-drop.svg">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        :root {
+            --color-deep-blue: #0b2545;
+            --color-ocean-blue: #134074;
+            --color-soft-blue: #8da9c4;
+            --color-ice-white: #eeebd0;
+        }
+        .bg-deep-blue { background-color: var(--color-deep-blue); }
+        .text-deep-blue { color: var(--color-deep-blue); }
+        .bg-ocean-blue { background-color: var(--color-ocean-blue); }
+        .border-ocean-blue { border-color: var(--color-ocean-blue); }
+
+        .nav-link {
+            transition: all 0.2s ease-in-out;
+        }
+        .nav-link:hover, .nav-link.active {
+            background-color: var(--color-ocean-blue);
+            color: #ffffff !important;
+            padding-left: 1.25rem;
+        }
+
+        #main-content.login-page {
+            background-image:
+                linear-gradient(rgba(15, 23, 42, 0.42), rgba(15, 23, 42, 0.42)),
+                url('./assets/images/meter-background.jpg');
+            background-size: cover;
+            background-position: center;
+            background-repeat: no-repeat;
+        }
+
+        #view-login {
+            background-color: rgba(255, 255, 255, 0.96);
+            backdrop-filter: blur(4px);
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans min-h-screen flex flex-col">
+
+    <nav class="bg-deep-blue text-white shadow-md px-6 py-4 flex justify-between items-center z-30 sticky top-0">
+        <div class="flex items-center space-x-2">
+            <span class="text-2xl animate-pulse">💧</span>
+            <span class="text-xl font-bold tracking-tight">HydroFlow Utility Systems</span>
+        </div>
+        
+        <div id="realtime-ticker" class="hidden lg:flex items-center space-x-2 text-xs bg-blue-950/50 px-3 py-1.5 rounded-full border border-blue-800 text-blue-300">
+            <span class="w-2 h-2 rounded-full bg-emerald-500 animate-ping shrink-0"></span>
+            <span id="ticker-message">System Connected | Multi-Role Central Sync Active</span>
+        </div>
+
+        <div id="nav-profile" class="hidden flex items-center space-x-4">
+            <span id="user-display" class="font-medium text-sm border-r border-blue-800 pr-4">Welcome</span>
+            <button onclick="handleLogout()" class="bg-blue-700 hover:bg-blue-800 px-4 py-2 rounded text-sm transition shadow-sm">Logout</button>
+        </div>
+    </nav>
+
+    <div class="flex flex-1 flex-col md:flex-row w-full items-stretch min-h-[calc(100vh-72px)]">
+        
+        <aside id="sidebar-nav" class="hidden w-full md:w-64 bg-slate-900 text-slate-400 p-4 space-y-2 border-r border-slate-800 shrink-0">
+            <div class="pt-2 pb-2 px-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Navigation Matrix</div>
+            
+            <div id="nav-group-client" class="space-y-1 hidden">
+                <button onclick="switchView('client')" id="btn-nav-client" class="nav-link w-full text-left flex items-center space-x-3 px-3 py-2.5 rounded text-sm hover:text-slate-200 font-medium">
+                    <span>📊</span> <span>My Water Ledger</span>
+                </button>
+                <button onclick="switchView('client-history')" id="btn-nav-client-history" class="nav-link w-full text-left flex items-center space-x-3 px-3 py-2.5 rounded text-sm hover:text-slate-200 font-medium">
+                    <span>📜</span> <span>Payment History Matrix</span>
+                </button>
+            </div>
+
+            <div id="nav-group-checker" class="space-y-1 hidden">
+                <button onclick="switchView('meter-check')" id="btn-nav-meter-check" class="nav-link w-full text-left flex items-center space-x-3 px-3 py-2.5 rounded text-sm hover:text-slate-200 font-medium">
+                    <span>📝</span> <span>Log Consumption Entry</span>
+                </button>
+                <button onclick="switchView('meter-history')" id="btn-nav-meter-history" class="nav-link w-full text-left flex items-center space-x-3 px-3 py-2.5 rounded text-sm hover:text-slate-200 font-medium">
+                    <span>🗂️</span> <span>Field Entry History</span>
+                </button>
+            </div>
+
+            <div id="nav-group-admin" class="space-y-1 hidden">
+                <button onclick="switchView('admin')" id="btn-nav-admin" class="nav-link w-full text-left flex items-center space-x-3 px-3 py-2.5 rounded text-sm hover:text-slate-200 font-medium">
+                    <span>⚙️</span> <span>Verify Pending Queue</span>
+                </button>
+                <button onclick="switchView('admin-history')" id="btn-nav-admin-history" class="nav-link w-full text-left flex items-center space-x-3 px-3 py-2.5 rounded text-sm hover:text-slate-200 font-medium">
+                    <span>🗄️</span> <span>Historical Settlement Logs</span>
+                </button>
+            </div>
+
+            <div class="pt-4 border-t border-slate-800">
+                <button onclick="switchView('user')" id="btn-nav-user" class="nav-link w-full text-left flex items-center space-x-3 px-3 py-2.5 rounded text-sm hover:text-slate-200 font-medium">
+                    <span>👤</span> <span>User</span>
+                </button>
+                <button onclick="switchView('account-settings')" id="btn-nav-settings" class="nav-link w-full text-left flex items-center space-x-3 px-3 py-2.5 rounded text-sm hover:text-slate-200 font-medium">
+                    <span>⚙️</span> <span>Account Settings</span>
+                </button>
+                <button onclick="switchView('privacy-terms')" id="btn-nav-privacy-terms" class="nav-link w-full text-left flex items-center space-x-3 px-3 py-2.5 rounded text-sm hover:text-slate-200 font-medium">
+                    <span>🛡️</span> <span>Privacy & Terms</span>
+                </button>
+            </div>
+        </aside>
+
+        <main id="main-content" class="flex-1 p-4 md:p-8 w-full overflow-y-auto">
+            
+            <section id="view-login" class="max-w-md mx-auto my-12 bg-white p-8 rounded-xl shadow-sm border border-slate-200">
+                <h2 class="text-2xl font-bold text-slate-900 mb-2">System Login</h2>
+                <p class="text-sm text-slate-500 mb-6">Authenticate to access role specialized portal instances.</p>
+                
+                <div id="login-error" class="hidden mb-4 p-3 bg-red-50 text-red-700 text-sm rounded border border-red-200"></div>
+                
+                <form id="form-login" onsubmit="handleLoginSubmit(event)" class="space-y-4">
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Email System Handle</label>
+                        <input id="login-email" type="email" required class="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-blue-500 text-sm" placeholder="user@water.com">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Passphrase Validation Token</label>
+                        <input id="login-password" type="password" required class="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-blue-500 text-sm" placeholder="••••••••">
+                    </div>
+                    <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 rounded transition shadow-sm">Authorize Session</button>
+                </form>
+
+
+                <div class="mt-5 pt-4 border-t border-slate-100 text-center text-sm">
+                    <span class="text-slate-500">New node pipeline?</span>
+                    <button onclick="switchView('register')" class="text-blue-600 hover:underline font-semibold ml-1">Create Account</button>
+                </div>
+            </section>
+
+            <section id="view-register" class="hidden max-w-md mx-auto my-12 bg-white p-8 rounded-xl shadow-sm border border-slate-200">
+                <h2 class="text-2xl font-bold text-slate-900 mb-2">Account Registration</h2>
+                <p class="text-sm text-slate-500 mb-6">Create a new customer profile linked to the core database pipeline matrix.</p>
+                
+                <div id="register-error" class="hidden mb-4 p-3 bg-red-50 text-red-700 text-sm rounded border border-red-200"></div>
+                
+                <form id="form-register" onsubmit="handleRegister(event)" class="space-y-4">
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Full Legal Name</label>
+                        <input id="register-name" type="text" required class="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-blue-500 text-sm" placeholder="John Doe">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Account Framework Number</label>
+                        <input id="register-account-number" type="text" required class="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-blue-500 text-sm" placeholder="HF-HOUSE-303">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Email System Handle</label>
+                        <input id="register-email" type="email" required class="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-blue-500 text-sm" placeholder="user@water.com">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Passphrase Validation Token</label>
+                        <input id="register-password" type="password" required class="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-blue-500 text-sm" placeholder="••••••••">
+                    </div>
+                    <button type="submit" class="w-full bg-blue-600 hover:bg-emerald-700 text-white font-medium py-2 rounded transition shadow-sm">Commit Registration Vector</button>
+                </form>
+
+                <div class="mt-5 pt-4 border-t border-slate-100 text-center text-sm">
+                    <span class="text-slate-500">Already initialized?</span>
+                    <button onclick="switchView('login')" class="text-blue-600 hover:underline font-semibold ml-1">Return to Login</button>
+                </div>
+            </section>
+
+            <section id="view-client" class="hidden space-y-6">
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                    <div class="lg:col-span-2 space-y-6">
+                        <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                            <div>
+                                <h1 id="client-name" class="text-2xl font-bold text-slate-900">Client Ledger Matrix</h1>
+                                <p id="client-account" class="text-slate-500 text-sm">Account Number Reference: --</p>
+                            </div>
+                            <div class="bg-blue-50 border border-blue-100 px-5 py-3 rounded-xl text-right shrink-0">
+                                <span class="block text-xs font-semibold tracking-wide text-blue-600 uppercase">Your System Metrics</span>
+                                <span id="client-consumption-display" class="text-xl font-mono text-slate-800 font-bold">-- m³ Current Dial Index</span>
+                            </div>
+                        </div>
+
+                        <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+                            <div class="px-6 py-4 bg-slate-50 border-b border-slate-200">
+                                <h3 class="font-bold text-slate-800">Active Actionable Water Statements</h3>
+                            </div>
+                            <div class="overflow-x-auto">
+                                <table class="w-full text-left border-collapse min-w-[600px]">
+                                    <thead>
+                                        <tr class="bg-slate-100/70 border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-600">
+                                            <th class="p-4">Billing Cycle</th>
+                                            <th class="p-4">Volume Consumed</th>
+                                            <th class="p-4">Charge Owed</th>
+                                            <th class="p-4">Due Date Matrix</th>
+                                            <th class="p-4">Status</th>
+                                            <th class="p-4 text-center">Action Target</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="table-client-bills" class="divide-y divide-slate-200 text-sm"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between h-fit space-y-4">
+                        <div>
+                            <div class="flex items-center space-x-2 pb-3 border-b border-slate-100 mb-3">
+                                <span class="text-xl">💳</span>
+                                <h3 class="font-bold text-slate-900">Online Checkout Terminal</h3>
+                            </div>
+                            
+                            <div id="payment-needed-fallback" class="p-4 bg-slate-50 text-slate-400 text-xs text-center rounded-lg border border-dashed">
+                                Select an active unpaid or rejected bill from your ledger history matrix to process remittance upload.
+                            </div>
+
+                            <form id="payment-active-form" onsubmit="executeOnlineSettlementPayment(event)" class="hidden space-y-4">
+                                <div class="p-3 bg-blue-50 rounded-lg border border-blue-100 text-xs">
+                                    <span class="block text-slate-500">Selected Cycle Outlay:</span>
+                                    <span id="pay-selected-cycle" class="font-bold text-slate-800 block text-sm mt-0.5">--</span>
+                                    <span class="block text-slate-500 mt-2">Total Amount Settlement Required:</span>
+                                    <span id="pay-selected-amount" class="text-lg font-mono font-bold text-blue-900 block">₱0.00</span>
+                                </div>
+
+                                <div class="p-4 bg-slate-100 rounded-lg border border-slate-200 flex flex-col items-center justify-center space-y-2">
+                                    <span class="text-xs font-semibold text-slate-600 tracking-wide uppercase">Company Wallet / Bank QR</span>
+                                    <div id="company-qr-container" class="w-36 h-36 bg-white border p-2 rounded flex items-center justify-center overflow-hidden"></div>
+                                    <span id="company-routing-details" class="text-[11px] text-center text-slate-500 font-mono"></span>
+                                </div>
+
+                                <div class="grid grid-cols-2 gap-2">
+                                    <div>
+                                        <label for="payment-user-id-locked" class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">System User ID</label>
+                                        <input id="payment-user-id-locked" type="text" readonly class="w-full bg-slate-50 border px-2 py-1.5 rounded font-mono text-xs text-slate-500 focus:outline-none">
+                                    </div>
+                                    <div>
+                                        <label for="payment-user-name-input" class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">Depositor Name</label>
+                                        <input id="payment-user-name-input" type="text" required class="w-full border px-2 py-1.5 rounded text-xs focus:outline-none focus:border-blue-500">
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <label for="client-pay-method" class="block text-xs font-semibold text-slate-600 mb-1">Select Payment Option</label>
+                                    <select id="client-pay-method" onchange="renderDynamicPaymentInputFields()" class="w-full px-3 py-2 border border-slate-300 rounded bg-white focus:outline-none focus:border-blue-500 text-xs font-medium">
+                                        <option value="Digital Wallet (GCash)">Digital Wallet (GCash)</option>
+                                        <option value="Online Banking Secure Gateway">Online Banking Secure Gateway</option>
+                                    </select>
+                                </div>
+
+                                <div id="dynamic-payment-fields" class="space-y-3 pt-2 border-t border-slate-100"></div>
+
+                                <div>
+                                    <label for="client-proof-input" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Upload Remittance Proof (Image)</label>
+                                    <input id="client-proof-input" type="file" accept="image/*" required class="w-full px-3 py-2 border border-slate-300 rounded text-xs file:mr-4 file:py-1 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100">
+                                </div>
+
+                                <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-medium py-2.5 rounded transition shadow-sm uppercase tracking-wide font-bold text-xs">
+                                    Process Secure Transaction Gateway
+                                </button>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section id="view-client-history" class="hidden space-y-6">
+                <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+                    <h2 class="text-xl font-bold text-slate-900 mb-1">Your Completed & Closed Ledger History</h2>
+                    <p class="text-sm text-slate-500">Review processed, approved, and rejected statements associated with your account.</p>
+                </div>
+                <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left border-collapse min-w-[600px]">
+                            <thead>
+                                <tr class="bg-slate-100/70 border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-600">
+                                    <th class="p-4">Billing Cycle</th>
+                                    <th class="p-4">Volume Consumed</th>
+                                    <th class="p-4">Settled Outlay</th>
+                                    <th class="p-4">Method Utilized</th>
+                                    <th class="p-4">Payment Proof</th>
+                                    <th class="p-4">Audit Status</th>
+                                </tr>
+                            </thead>
+                            <tbody id="table-client-history-bills" class="divide-y divide-slate-200 text-sm"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <section id="view-meter-check" class="hidden max-w-xl mx-auto space-y-6">
+                <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+                    <h2 class="text-xl font-bold text-slate-900 mb-1">Field Meter Checker Entry Deck</h2>
+                    <p class="text-sm text-slate-500">Target a structural customer pipeline node and append the live hardware reading + visual proof.</p>
+                </div>
+
+                <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+                    <form id="form-meter-entry" onsubmit="submitFieldReading(event)" class="space-y-4">
+                        <div>
+                            <label for="checker-target-house" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Designated User Residence</label>
+                            <select id="checker-target-house" required class="w-full px-3 py-2.5 border border-slate-300 bg-white rounded focus:outline-none focus:border-blue-500 text-sm font-medium"></select>
+                        </div>
+                        
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div>
+                                <label class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Current Meter Metric (m³)</label>
+                                <input id="checker-volume-input" type="number" required min="0" class="w-full px-3 py-2.5 border border-slate-300 rounded focus:outline-none focus:border-blue-500 text-sm font-mono" placeholder="e.g. 165">
+                            </div>
+                            <div>
+                                <label for="checker-due-date-input" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Statement Due Date Cutoff</label>
+                                <input id="checker-due-date-input" type="date" required class="w-full px-3 py-2.5 border border-slate-300 rounded focus:outline-none focus:border-blue-500 text-sm font-mono">
+                            </div>
+                        </div>
+
+                        <div>
+                            <label for="checker-photo-input" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Proof of Meter Reading (Image)</label>
+                            <input id="checker-photo-input" type="file" accept="image/*" required class="w-full px-3 py-2 border border-slate-300 rounded text-sm file:mr-4 file:py-2 file:px-4 file:rounded file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100">
+                        </div>
+
+                        <button type="submit" class="w-full bg-slate-900 hover:bg-slate-800 text-white font-medium py-2.5 rounded text-sm transition shadow-sm uppercase tracking-wider">
+                            Transmit Metric & Proof to Operations
+                        </button>
+                    </form>
+                </div>
+            </section>
+
+            <section id="view-meter-history" class="hidden space-y-6">
+                <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+                    <h2 class="text-xl font-bold text-slate-900 mb-1">Inspector Logged Reading Archives</h2>
+                    <p class="text-sm text-slate-500">Comprehensive trace audit of meter metrics transmitted to the system via your checker authority token.</p>
+                </div>
+
+                <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left border-collapse min-w-[700px]">
+                            <thead>
+                                <tr class="bg-slate-100/70 border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-600">
+                                    <th class="p-4">Target User</th>
+                                    <th class="p-4">Billing Cycle</th>
+                                    <th class="p-4">Previous Index</th>
+                                    <th class="p-4">New logged Index</th>
+                                    <th class="p-4">Calculated Delta</th>
+                                    <th class="p-4">Meter Proof Image</th>
+                                    <th class="p-4">Approval Queue Status</th>
+                                </tr>
+                            </thead>
+                            <tbody id="table-meter-history" class="divide-y divide-slate-200 text-sm"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <section id="view-admin" class="hidden space-y-6">
+                <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+                    <h2 class="text-xl font-bold text-slate-900 mb-1">Active Queue Verification Ledger</h2>
+                    <p class="text-sm text-slate-500">Review pending inputs, inspect field hardware images, and parse user incoming remittance receipts.</p>
+                </div>
+
+                <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+                    <div class="px-6 py-4 bg-slate-50 border-b border-slate-200 flex justify-between items-center">
+                        <h3 class="font-bold text-slate-800">Operational Inbound Queue Pipeline</h3>
+                        <span class="text-xs bg-amber-100 text-amber-800 px-2.5 py-1 rounded font-mono font-bold uppercase tracking-wider">Live Active Statuses</span>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left border-collapse min-w-[1000px]">
+                            <thead>
+                                <tr class="bg-slate-100/70 border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-600">
+                                    <th class="p-4">Target User</th>
+                                    <th class="p-4">Cycle</th>
+                                    <th class="p-4">Volume Consumed</th>
+                                    <th class="p-4">Outlay</th>
+                                    <th class="p-4">Due Date Matrix</th>
+                                    <th class="p-4">Meter Proof</th>
+                                    <th class="p-4">Remittance Info</th>
+                                    <th class="p-4">Payment Proof</th>
+                                    <th class="p-4 text-center">Action Matrix / Monitor Status</th>
+                                </tr>
+                            </thead>
+                            <tbody id="table-admin-verification-queue" class="divide-y divide-slate-200 text-sm font-medium"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <section id="view-admin-history" class="hidden space-y-6">
+                <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+                    <h2 class="text-xl font-bold text-slate-900 mb-1">Master Vault: Historical Log Archive</h2>
+                    <p class="text-sm text-slate-500">Audit-ready repository hosting all closed records (Successfully Approved payments & Rejected entries).</p>
+                </div>
+
+                <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left border-collapse min-w-[1000px]">
+                            <thead>
+                                <tr class="bg-slate-100/70 border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-600">
+                                    <th class="p-4">Target Account</th>
+                                    <th class="p-4">Cycle</th>
+                                    <th class="p-4">Volume</th>
+                                    <th class="p-4">Settled / Outlay</th>
+                                    <th class="p-4">Method</th>
+                                    <th class="p-4">Depositor</th>
+                                    <th class="p-4">Rejection Reason / Info Meta</th>
+                                    <th class="p-4">Proof Assets</th>
+                                    <th class="p-4">Audit Status</th>
+                                </tr>
+                            </thead>
+                            <tbody id="table-admin-history-logs" class="divide-y divide-slate-200 text-sm font-medium text-slate-700"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <section id="view-account-settings" class="hidden max-w-xl mx-auto space-y-6">
+                <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+                    <h2 class="text-xl font-bold text-slate-900 mb-1">Systemic Profile & Security Settings</h2>
+                    <p class="text-sm text-slate-500">Update workspace metadata configurations and session passwords.</p>
+                </div>
+
+                <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+                    <form id="form-account-settings" onsubmit="updateAccountConfigurations(event)" class="space-y-4">
+                        <div>
+                            <label for="settings-name" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Display Profile Name</label>
+                            <input id="settings-name" type="text" required class="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-blue-500 text-sm">
+                        </div>
+                        <div>
+                            <label for="settings-email" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">System Account Handle (Email)</label>
+                            <input id="settings-email" type="email" required class="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-blue-500 text-sm">
+                        </div>
+                        <div class="pt-4 border-t border-slate-100">
+                            <h4 class="text-sm font-bold text-slate-900 mb-3">Security Passphrase Vault Modification</h4>
+                            <div class="space-y-3">
+                                <div>
+                                    <label class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">New System Passphrase Token</label>
+                                    <input id="settings-password" type="password" class="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-blue-500 text-sm" placeholder="Leave blank to preserve current credentials">
+                                </div>
+                            </div>
+                        </div>
+                        <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium py-2.5 rounded text-sm transition shadow-sm uppercase tracking-wider font-semibold">
+                            Commit Configuration Matrix Updates
+                        </button>
+                    </form>
+                </div>
+            </section>
+
+            <section id="view-user" class="hidden max-w-4xl mx-auto space-y-6">
+                <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+                    <h2 class="text-xl font-bold text-slate-900 mb-1">User Profile</h2>
+                    <p class="text-sm text-slate-500">View the account information associated with this session.</p>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+                        <p class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">User ID</p>
+                        <p id="profile-user-id" class="font-mono text-lg font-bold text-slate-900">--</p>
+                    </div>
+                    <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+                        <p class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Account Role</p>
+                        <p id="profile-role" class="text-lg font-bold text-slate-900">--</p>
+                    </div>
+                    <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+                        <p class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Full Name</p>
+                        <p id="profile-name" class="text-lg font-semibold text-slate-900">--</p>
+                    </div>
+                    <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+                        <p class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Email Address</p>
+                        <p id="profile-email" class="text-sm sm:text-base font-semibold text-slate-900 break-all">--</p>
+                    </div>
+                </div>
+
+                <div class="bg-blue-50 p-5 rounded-xl border border-blue-100">
+                    <p class="text-xs font-bold uppercase tracking-wider text-blue-700 mb-1">Session Status</p>
+                    <p class="text-sm text-slate-700"><span class="inline-block w-2 h-2 rounded-full bg-emerald-500 mr-2"></span>Active and authenticated</p>
+                </div>
+            </section>
+
+            <section id="view-privacy-terms" class="hidden max-w-4xl mx-auto space-y-6">
+                <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+                    <h2 class="text-xl font-bold text-slate-900 mb-1">Privacy & Terms</h2>
+                    <p class="text-sm text-slate-500">Information about how HydroFlow uses and protects account data.</p>
+                </div>
+
+                <div id="privacy-terms-content" class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-6">
+                    <div>
+                        <h3 class="font-bold text-slate-900 mb-2">Privacy Policy</h3>
+                        <p class="text-sm text-slate-600 leading-relaxed">
+                            HydroFlow collects account, meter-reading, billing, and payment-verification information only for utility account administration and service processing. Account data is used to identify users, calculate water consumption, maintain payment records, and support administrative reviews.
+                        </p>
+                    </div>
+                    <div>
+                        <h3 class="font-bold text-slate-900 mb-2">Data Protection</h3>
+                        <p class="text-sm text-slate-600 leading-relaxed">
+                            Keep login credentials confidential and do not share your account with unauthorized users. Uploaded payment proofs and meter images should contain only information required for verification. Users may request corrections to their profile by using Account Settings.
+                        </p>
+                    </div>
+                    <div>
+                        <h3 class="font-bold text-slate-900 mb-2">Terms of Use</h3>
+                        <p class="text-sm text-slate-600 leading-relaxed">
+                            Users must provide accurate reading and payment information. Submitting false records, unauthorized proof files, or attempts to access another account may result in account suspension. Billing records remain subject to administrator verification and approved final status.
+                        </p>
+                    </div>
+                    <div class="border-t border-slate-100 pt-4">
+                        <p class="text-xs text-slate-500">Last updated: December 2026</p>
+                    </div>
+                </div>
+            </section>
+
+        </main>
+    </div>
+
+    <div id="confirmation-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center hidden opacity-0 transition-opacity duration-200">
+        <div id="modal-card" class="bg-white rounded-xl shadow-xl border border-slate-200 max-w-lg w-full m-4 overflow-hidden transform scale-95 transition-transform duration-200">
+            <div class="p-6 space-y-4">
+                <div class="flex items-center space-x-3">
+                    <div id="modal-icon" class="w-10 h-10 rounded-full flex items-center justify-center text-lg bg-blue-50 text-blue-600"></div>
+                    <h3 id="modal-title" class="text-lg font-bold text-slate-900">Confirm System Action</h3>
+                </div>
+                <div id="modal-description" class="text-sm text-slate-600 leading-relaxed"></div>
+                <div id="modal-custom-content" class="w-full overflow-hidden rounded-lg flex flex-col items-stretch justify-center py-2 space-y-3"></div>
+            </div>
+            <div class="bg-slate-50 px-6 py-4 flex justify-end space-x-3 border-t border-slate-100">
+                <button onclick="closeConfirmationModal()" class="px-4 py-2 bg-white border border-slate-300 rounded text-sm font-semibold text-slate-700 hover:bg-slate-50 transition">Cancel</button>
+                <button id="modal-confirm-btn" class="px-4 py-2 rounded text-sm font-semibold transition shadow-sm">Confirm</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="alert-toast" class="fixed bottom-4 right-4 hidden text-white text-xs px-4 py-3 rounded-lg shadow-xl flex items-center space-x-3 z-50 border transition-all duration-300 transform translate-y-2 opacity-0">
+        <span id="toast-icon" class="text-base">🔔</span>
+        <span id="toast-message">Data streams updated successfully.</span>
+    </div>
+
+    <script>
+        const PESO_PER_M3_RATE = 45.00; 
+
+        let localUsersArray = [];
+        let localMasterBillsArray = [];
+        let authToken = null;
+        let currentUserSessionObj = null;
+        let currentActivePaymentSelectionId = null;
+        let modalOnConfirmCallback = null;
+
+        const MOCK_QRS = {
+            gcash: "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='150' height='150' viewBox='0 0 4 4'><rect width='4' height='4' fill='white'/><rect x='0' y='0' width='2' height='2' fill='%230052cc'/><rect x='2' y='2' width='2' height='2' fill='%230052cc'/><rect x='0' y='3' width='1' height='1' fill='%230052cc'/><rect x='3' y='0' width='1' height='1' fill='%230052cc'/><circle cx='2' cy='2' r='0.4' fill='blue'/></svg>",
+            bank: "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='150' height='150' viewBox='0 0 4 4'><rect width='4' height='4' fill='white'/><rect x='0' y='0' width='2' height='2' fill='%230f172a'/><rect x='2' y='0' width='2' height='2' fill='%230f172a'/><rect x='0' y='2' width='2' height='2' fill='%230f172a'/><rect x='2' y='3' width='1' height='1' fill='%230f172a'/><circle cx='2' cy='2' r='0.4' fill='emerald'/></svg>"
+        };
+
+        function saveStateToStorage() {
+            // Data is persisted only by the PostgreSQL API. This function is intentionally retained
+            // as a no-op to avoid rewriting every in-page rendering call during migration.
+        }
+
+        function triggerToast(message, type = 'success') {
+            const toast = document.getElementById('alert-toast');
+            toast.className = "fixed bottom-4 right-4 hidden text-white text-xs px-4 py-3 rounded-lg shadow-xl flex items-center space-x-3 z-50 border transition-all duration-300 transform translate-y-2 opacity-0";
+            let icon = '🔔';
+            if (type === 'success') {
+                toast.classList.add('bg-slate-900', 'border-emerald-500', 'text-emerald-400');
+                icon = '✨';
+            } else if (type === 'error') {
+                toast.classList.add('bg-red-950', 'border-red-800', 'text-red-300');
+                icon = '❌';
+            } else {
+                toast.classList.add('bg-slate-900', 'border-blue-700', 'text-blue-300');
+                icon = 'ℹ️';
+            }
+            toast.innerHTML = `<span class="text-base">${icon}</span><span class="font-medium">${message}</span>`;
+            toast.classList.remove('hidden');
+            setTimeout(() => toast.classList.remove('translate-y-2', 'opacity-0'), 5);
+            if (toast.timeoutId) clearTimeout(toast.timeoutId);
+            toast.timeoutId = setTimeout(() => {
+                toast.classList.add('translate-y-2', 'opacity-0');
+                setTimeout(() => toast.classList.add('hidden'), 300);
+            }, 4000);
+        }
+
+        function openConfirmationModal(title, description, icon, confirmText, confirmClass, onConfirm, customContent = null) {
+            const modal = document.getElementById('confirmation-modal');
+            const card = document.getElementById('modal-card');
+            
+            document.getElementById('modal-title').textContent = title;
+            document.getElementById('modal-description').textContent = description;
+            
+            const iconContainer = document.getElementById('modal-icon');
+            iconContainer.textContent = icon;
+            
+            const contentContainer = document.getElementById('modal-custom-content');
+            contentContainer.innerHTML = '';
+            if (customContent) {
+                contentContainer.appendChild(customContent);
+            }
+
+            const confirmBtn = document.getElementById('modal-confirm-btn');
+            confirmBtn.className = `px-4 py-2 rounded text-sm font-semibold transition shadow-sm ${confirmClass}`;
+            confirmBtn.textContent = confirmText;
+            
+            modalOnConfirmCallback = onConfirm;
+            confirmBtn.onclick = () => {
+                if (modalOnConfirmCallback) modalOnConfirmCallback();
+                closeConfirmationModal();
+            };
+
+            modal.classList.remove('hidden');
+            setTimeout(() => {
+                modal.classList.remove('opacity-0');
+                card.classList.remove('scale-95');
+            }, 5);
+        }
+
+        function closeConfirmationModal() {
+            const modal = document.getElementById('confirmation-modal');
+            const card = document.getElementById('modal-card');
+            modal.classList.add('opacity-0');
+            card.classList.add('scale-95');
+            setTimeout(() => modal.classList.add('hidden'), 200);
+        }
+
+        function switchView(targetViewId) {
+            const views = ['view-login', 'view-register', 'view-client', 'view-client-history', 'view-meter-check', 'view-meter-history', 'view-admin', 'view-admin-history', 'view-account-settings', 'view-user', 'view-privacy-terms'];
+            views.forEach(v => {
+                const element = document.getElementById(v);
+                if (element) element.classList.add('hidden');
+            });
+
+            const mainContent = document.getElementById('main-content');
+            if (mainContent) {
+                mainContent.classList.toggle('login-page', targetViewId === 'login');
+            }
+            
+            const activeView = document.getElementById(`view-${targetViewId}`);
+            if (activeView) activeView.classList.remove('hidden');
+
+            document.querySelectorAll('#sidebar-nav .nav-link').forEach(btn => btn.classList.remove('active'));
+            const activeBtnId = targetViewId === 'account-settings'
+                ? 'btn-nav-settings'
+                : `btn-nav-${targetViewId}`;
+            const activeBtn = document.getElementById(activeBtnId);
+            if (activeBtn) activeBtn.classList.add('active');
+
+            if (targetViewId === 'client') renderClientDashboard();
+            if (targetViewId === 'client-history') renderClientHistory();
+            if (targetViewId === 'meter-check') populateMeterCheckerSelectionDropdown();
+            if (targetViewId === 'meter-history') renderMeterCheckerHistory();
+            if (targetViewId === 'admin') renderAdminVerificationQueue();
+            if (targetViewId === 'admin-history') renderAdminHistoricalLogs();
+            if (targetViewId === 'account-settings') loadAccountSettingsForm();
+            if (targetViewId === 'user') loadUserProfile();
+            if (targetViewId === 'privacy-terms') loadPrivacyTerms();
+        }
+
+        function handleLoginSubmit(e) {
+            e.preventDefault();
+            const email = document.getElementById('login-email').value.trim();
+            const pass = document.getElementById('login-password').value;
+            const errorDiv = document.getElementById('login-error');
+
+            fetch('/api/auth/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email, password: pass })
+            }).then(response => response.json().then(payload => ({ response, payload })))
+            .then(({ response, payload }) => {
+                if (!response.ok) throw new Error(payload.error || 'Authentication failure');
+
+                authToken = payload.token;
+                const foundUser = {
+                    id: payload.account_number,
+                    name: payload.name,
+                    email: email,
+                    role: payload.role,
+                    prevRead: 0,
+                    currRead: 0
+                };
+
+                errorDiv.classList.add('hidden');
+                currentUserSessionObj = foundUser;
+                triggerToast(`Session Authenticated. Welcome, ${foundUser.name}`, 'success');
+                evaluateSessionAccessControls();
+            }).catch(error => {
+                errorDiv.textContent = error.message || "Invalid entry handle credentials. Access Denied.";
+                errorDiv.classList.remove('hidden');
+                triggerToast("Authentication failure", 'error');
+            });
+        }
+
+        function fillAdminDefaultCredentials() {
+            document.getElementById('login-email').value = 'admin@water.com';
+            document.getElementById('login-password').value = 'admin';
+            document.getElementById('login-error').classList.add('hidden');
+        }
+
+        function fillCheckerDefaultCredentials() {
+            document.getElementById('login-email').value = 'checker@water.com';
+            document.getElementById('login-password').value = 'checker';
+            document.getElementById('login-error').classList.add('hidden');
+        }
+
+        function handleRegister(e) {
+            e.preventDefault();
+            const name = document.getElementById('register-name').value.trim();
+            const accountNum = document.getElementById('register-account-number').value.trim();
+            const email = document.getElementById('register-email').value.trim();
+            const password = document.getElementById('register-password').value;
+            const errorDiv = document.getElementById('register-error');
+
+            fetch('/api/auth/register', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name, email, password })
+            }).then(response => response.json().then(payload => ({ response, payload })))
+            .then(({ response, payload }) => {
+                if (!response.ok) throw new Error(payload.error || 'Registration failed');
+                triggerToast("Client profile committed to PostgreSQL.", "success");
+                document.getElementById('form-register').reset();
+                switchView('login');
+            }).catch(error => {
+                errorDiv.textContent = error.message;
+                errorDiv.classList.remove('hidden');
+            });
+        }
+
+        function handleLogout() {
+            authToken = null;
+            currentUserSessionObj = null;
+            document.getElementById('nav-profile').classList.add('hidden');
+            document.getElementById('sidebar-nav').classList.add('hidden');
+            document.getElementById('realtime-ticker').classList.add('hidden');
+            document.getElementById('form-login').reset();
+            switchView('login');
+            triggerToast("Session context flushed.", "info");
+        }
+
+        function evaluateSessionAccessControls() {
+            if (!currentUserSessionObj) {
+                handleLogout();
+                return;
+            }
+
+            document.getElementById('user-display').textContent = `${currentUserSessionObj.name} (${currentUserSessionObj.role.toUpperCase()})`;
+            document.getElementById('nav-profile').classList.remove('hidden');
+            document.getElementById('sidebar-nav').classList.remove('hidden');
+            document.getElementById('realtime-ticker').classList.remove('hidden');
+
+            document.getElementById('nav-group-client').classList.add('hidden');
+            document.getElementById('nav-group-checker').classList.add('hidden');
+            document.getElementById('nav-group-admin').classList.add('hidden');
+
+            if (currentUserSessionObj.role === 'client') {
+                document.getElementById('nav-group-client').classList.remove('hidden');
+                switchView('client');
+            } else if (currentUserSessionObj.role === 'checker') {
+                document.getElementById('nav-group-checker').classList.remove('hidden');
+                switchView('meter-check');
+            } else if (currentUserSessionObj.role === 'admin') {
+                document.getElementById('nav-group-admin').classList.remove('hidden');
+                switchView('admin');
+            }
+        }
+
+        function loadAccountSettingsForm() {
+            if (!currentUserSessionObj) return;
+            document.getElementById('settings-name').value = currentUserSessionObj.name;
+            document.getElementById('settings-email').value = currentUserSessionObj.email;
+            document.getElementById('settings-password').value = '';
+        }
+
+        function loadUserProfile() {
+            if (!currentUserSessionObj) return;
+            document.getElementById('profile-user-id').textContent = currentUserSessionObj.id;
+            document.getElementById('profile-role').textContent = currentUserSessionObj.role.charAt(0).toUpperCase() + currentUserSessionObj.role.slice(1);
+            document.getElementById('profile-name').textContent = currentUserSessionObj.name;
+            document.getElementById('profile-email').textContent = currentUserSessionObj.email;
+        }
+
+        async function loadPrivacyTerms() {
+            try {
+                const response = await fetch('/api/privacy-terms');
+                if (!response.ok) return;
+
+                const payload = await response.json();
+                if (!payload.terms || payload.terms.length === 0) return;
+
+                const sectionMap = {
+                    privacy_policy: 'Privacy Policy',
+                    data_protection: 'Data Protection',
+                    terms_of_use: 'Terms of Use'
+                };
+
+                const contentCard = document.getElementById('privacy-terms-content');
+                if (!contentCard) return;
+
+                const dynamicSections = payload.terms.map(term => `
+                    <div>
+                        <h3 class="font-bold text-slate-900 mb-2">${sectionMap[term.section_key] || term.title}</h3>
+                        <p class="text-sm text-slate-600 leading-relaxed">${term.content}</p>
+                    </div>
+                `).join('');
+
+                contentCard.innerHTML = `<div>${dynamicSections.join('')}</div>
+                    <div class="border-t border-slate-100 pt-4 mt-6">
+                        <p class="text-xs text-slate-500">Last updated: ${new Date(payload.terms[0].updated_at).getFullYear() || '2026'}</p>
+                    </div>`;
+            } catch (_) {
+                triggerToast("Privacy terms could not be loaded.", "error");
+            }
+        }
+
+        function updateAccountConfigurations(e) {
+            e.preventDefault();
+            const name = document.getElementById('settings-name').value.trim();
+            const email = document.getElementById('settings-email').value.trim();
+            const password = document.getElementById('settings-password').value;
+
+            fetch('/api/profile', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
+                body: JSON.stringify({ name, email, password })
+            }).then(response => response.json().then(payload => ({ response, payload })))
+            .then(({ response, payload }) => {
+                if (!response.ok) throw new Error(payload.error || 'Profile update failed');
+
+                const phpUser = payload.user;
+                currentUserSessionObj = {
+                    ...currentUserSessionObj,
+                    id: phpUser.account_number,
+                    name: phpUser.name,
+                    email: phpUser.email,
+                    role: phpUser.role
+                };
+
+                document.getElementById('user-display').textContent =
+                    `${currentUserSessionObj.name} (${currentUserSessionObj.role.toUpperCase()})`;
+                loadUserProfile();
+                triggerToast("Account credentials synchronized successfully.", "success");
+            }).catch(error => {
+                triggerToast(error.message, "error");
+            });
+        }
+
+        function renderClientDashboard() {
+            fetch('/api/client/dashboard', {
+                headers: { 'Authorization': `Bearer ${authToken}` }
+            }).then(async response => {
+                if (!response.ok) throw new Error('Unable to load PostgreSQL dashboard');
+                const data = await response.json();
+                const meter = data.meter || {};
+                currentUserSessionObj.currRead = Number(meter.current_reading || 0);
+                localMasterBillsArray = data.bills.map(bill => ({
+                    id: String(bill.id),
+                    billNumber: bill.bill_number,
+                    userId: currentUserSessionObj.id,
+                    cycle: bill.billing_month,
+                    prevRead: Number(bill.previous_reading),
+                    currRead: Number(bill.current_reading),
+                    consumption: Number(bill.consumption),
+                    totalAmount: Number(bill.total_amount),
+                    dueDate: bill.due_date,
+                    status: mapBillStatus(bill.status),
+                    paymentProofPhoto: bill.proof_data,
+                    depositorName: bill.depositor_name,
+                    paymentMethod: bill.payment_method,
+                    accountDetails: bill.account_details,
+                    rejectionReason: bill.rejection_reason
+                }));
+            }).catch(error => triggerToast(error.message, 'error'))
+              .finally(() => renderClientDashboardRows());
+        }
+
+        function mapBillStatus(status) {
+            const statusMap = {
+                unpaid: 'Unpaid',
+                pending_payment: 'Pending Payment',
+                pending_admin_approval: 'Pending Admin Approval',
+                pending_verification: 'Pending Verification',
+                approved: 'Approved',
+                rejected: 'Rejected'
+            };
+            return statusMap[status] || status;
+        }
+
+        function renderClientDashboardRows() {
+            const container = document.getElementById('table-client-bills');
+            container.innerHTML = '';
+            
+            document.getElementById('client-name').textContent = currentUserSessionObj.name;
+            document.getElementById('client-account').textContent = `Account Number Reference: ${currentUserSessionObj.id}`;
+            document.getElementById('client-consumption-display').textContent = `${currentUserSessionObj.currRead} m³ Current Dial Index`;
+
+            const clientBills = localMasterBillsArray.filter(b => 
+                b.userId === currentUserSessionObj.id && (b.status === 'Unpaid' || b.status === 'Pending Payment' || b.status === 'Pending Admin Approval' || b.status === 'Pending Verification')
+            );
+
+            if (clientBills.length === 0) {
+                container.innerHTML = `<tr><td colspan="6" class="p-8 text-center text-slate-400 font-medium">No active outstanding water bills pending within this node framework. Check payment history for final resolutions.</td></tr>`;
+                document.getElementById('payment-active-form').classList.add('hidden');
+                document.getElementById('payment-needed-fallback').classList.remove('hidden');
+                return;
+            }
+
+            clientBills.forEach(bill => {
+                const tr = document.createElement('tr');
+                tr.className = "hover:bg-slate-50/80 transition";
+                
+                let actionButtonHtml = '';
+                let statusBadgeColor = "bg-amber-100 text-amber-800 border-amber-200";
+
+                if (bill.status === 'Pending Payment' || bill.status === 'Unpaid') {
+                    actionButtonHtml = `<button onclick="initiateCheckoutTerminal('${bill.id}')" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded transition shadow-sm">Pay Bill</button>`;
+                    statusBadgeColor = "bg-red-100 text-red-800 border-red-200";
+                } else if (bill.status === 'Pending Admin Approval') {
+                    actionButtonHtml = `<span class="text-xs text-slate-400 italic">Awaiting Reading Review</span>`;
+                    statusBadgeColor = "bg-blue-100 text-blue-800 border-blue-200";
+                } else if (bill.status === 'Pending Verification') {
+                    actionButtonHtml = `<span class="text-xs text-indigo-500 font-medium">Remittance Processing</span>`;
+                    statusBadgeColor = "bg-indigo-100 text-indigo-800 border-indigo-200";
+                }
+
+                tr.innerHTML = `
+                    <td class="p-4 font-bold text-slate-900">${bill.cycle}</td>
+                    <td class="p-4 font-mono">${bill.consumption} m³ <span class="text-slate-400 text-xs">(${bill.prevRead}→${bill.currRead})</span></td>
+                    <td class="p-4 font-bold text-slate-900">₱${bill.totalAmount.toFixed(2)}</td>
+                    <td class="p-4 text-slate-500 font-mono text-xs">${bill.dueDate}</td>
+                    <td class="p-4"><span class="px-2.5 py-1 text-xs font-semibold rounded-full border ${statusBadgeColor}">${bill.status}</span></td>
+                    <td class="p-4 text-center">${actionButtonHtml}</td>
+                `;
+                container.appendChild(tr);
+            });
+        }
+
+        function initiateCheckoutTerminal(billId) {
+            currentActivePaymentSelectionId = billId;
+            const bill = localMasterBillsArray.find(b => b.id === billId);
+            if (!bill) return;
+
+            document.getElementById('payment-needed-fallback').classList.add('hidden');
+            const form = document.getElementById('payment-active-form');
+            form.classList.remove('hidden');
+
+            document.getElementById('pay-selected-cycle').textContent = `${bill.cycle} Outlay Frame`;
+            document.getElementById('pay-selected-amount').textContent = `₱${bill.totalAmount.toFixed(2)}`;
+            document.getElementById('payment-user-id-locked').value = currentUserSessionObj.id;
+            document.getElementById('payment-user-name-input').value = currentUserSessionObj.name;
+
+            renderDynamicPaymentInputFields();
+        }
+
+        function renderDynamicPaymentInputFields() {
+            const method = document.getElementById('client-pay-method').value;
+            const container = document.getElementById('dynamic-payment-fields');
+            const qrContainer = document.getElementById('company-qr-container');
+            const routingDetails = document.getElementById('company-routing-details');
+            
+            container.innerHTML = '';
+
+            if (method.includes('GCash')) {
+                qrContainer.innerHTML = `<img src="${MOCK_QRS.gcash}" class="w-full h-full object-contain" alt="GCash QR">`;
+                routingDetails.textContent = "HYDROFLOW GCASH: 0917-555-WTR";
+                container.innerHTML = `
+                    <div>
+                        <label class="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1">GCash Reference Token Number (Ref #)</label>
+                        <input id="pay-meta-ref" type="text" required class="w-full border px-3 py-2 rounded text-xs focus:outline-none focus:border-blue-500 font-mono" placeholder="12-Digit Ref ID">
+                    </div>
+                `;
+            } else {
+                qrContainer.innerHTML = `<img src="${MOCK_QRS.bank}" class="w-full h-full object-contain" alt="Bank QR">`;
+                routingDetails.textContent = "METROBANK: 4432-8871-09";
+                container.innerHTML = `
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1">Originating Bank</label>
+                            <input id="pay-meta-bank" type="text" required class="w-full border px-3 py-2 rounded text-xs focus:outline-none focus:border-blue-500" placeholder="e.g. BDO, BPI">
+                        </div>
+                        <div>
+                            <label class="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1">Transaction Reference #</label>
+                            <input id="pay-meta-ref" type="text" required class="w-full border px-3 py-2 rounded text-xs focus:outline-none focus:border-blue-500 font-mono" placeholder="Trace ID">
+                        </div>
+                    </div>
+                `;
+            }
+        }
+
+        function executeOnlineSettlementPayment(e) {
+            e.preventDefault();
+            if (!currentActivePaymentSelectionId) return;
+
+            const depositor = document.getElementById('payment-user-name-input').value.trim();
+            const method = document.getElementById('client-pay-method').value;
+            const refNum = document.getElementById('pay-meta-ref').value.trim();
+            const proofFile = document.getElementById('client-proof-input').files[0];
+
+            let customMetadata = `Method: ${method} | Ref: ${refNum}`;
+            if (document.getElementById('pay-meta-bank')) {
+                customMetadata += ` | Bank: ${document.getElementById('pay-meta-bank').value.trim()}`;
+            }
+
+            if (proofFile) {
+                const reader = new FileReader();
+                reader.onload = function(event) {
+                    finalizePaymentExecutionData(currentActivePaymentSelectionId, depositor, method, customMetadata, event.target.result);
+                };
+                reader.readAsDataURL(proofFile);
+            } else {
+                finalizePaymentExecutionData(currentActivePaymentSelectionId, depositor, method, customMetadata, null);
+            }
+        }
+
+        function finalizePaymentExecutionData(billId, depositor, method, metadata, base64ProofImage) {
+            const proofFile = document.getElementById('client-proof-input').files[0];
+            if (!proofFile) {
+                triggerToast("A payment proof image is required.", "error");
+                return;
+            }
+            const formData = new FormData();
+            formData.append('proof', proofFile);
+            formData.append('depositorName', depositor);
+            formData.append('paymentMethod', method);
+            formData.append('accountDetails', metadata);
+
+            fetch(`/api/client/pay/${billId}`, {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${authToken}` },
+                body: formData
+            }).then(async response => {
+                const payload = await response.json();
+                if (!response.ok) throw new Error(payload.error || 'Payment submission failed');
+                triggerToast("Remittance payload dispatched to Admin verification ledger queue.", "success");
+                document.getElementById('payment-active-form').reset();
+                renderClientDashboard();
+            }).catch(error => triggerToast(error.message, 'error'));
+        }
+
+        function renderClientHistory() {
+            const container = document.getElementById('table-client-history-bills');
+            container.innerHTML = '';
+
+            const historicalBills = localMasterBillsArray.filter(b => 
+                b.userId === currentUserSessionObj.id && (b.status === 'Approved' || b.status === 'Rejected')
+            );
+
+            if (historicalBills.length === 0) {
+                container.innerHTML = `<tr><td colspan="6" class="p-8 text-center text-slate-400 font-medium">No historically finalized settlement items found.</td></tr>`;
+                return;
+            }
+
+            historicalBills.forEach(bill => {
+                const tr = document.createElement('tr');
+                tr.className = "hover:bg-slate-50 transition";
+                
+                let auditBadgeHtml = "";
+                let amountColor = "text-slate-900";
+                let proofAssetHtml = `<button onclick="previewImageFrame('${bill.paymentProofPhoto}', 'Remittance Proof')" class="text-blue-600 text-xs font-semibold hover:underline">View Asset File</button>`;
+
+                if (bill.status === "Approved") {
+                    amountColor = "text-emerald-600 font-bold";
+                    auditBadgeHtml = `<span class="px-2.5 py-0.5 text-xs font-bold rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">Settled & Cleared</span>`;
+                } else if (bill.status === "Rejected") {
+                    amountColor = "text-red-600 line-through";
+                    auditBadgeHtml = `
+                        <div class="space-y-1">
+                            <span class="px-2.5 py-0.5 text-xs font-bold rounded-full bg-rose-100 text-rose-800 border border-rose-200">Rejected Log</span>
+                            <p class="text-xs text-red-700 bg-red-50 p-1 rounded max-w-xs font-sans"><strong>Problem:</strong> ${bill.rejectionReason || 'No details provided'}</p>
+                        </div>
+                    `;
+                }
+
+                tr.innerHTML = `
+                    <td class="p-4 font-bold text-slate-900">${bill.cycle}</td>
+                    <td class="p-4 font-mono text-slate-600">${bill.consumption} m³</td>
+                    <td class="p-4 font-mono ${amountColor}">₱${bill.totalAmount.toFixed(2)}</td>
+                    <td class="p-4 text-slate-500 text-xs">${bill.paymentMethod || 'Field Metric Vector'}</td>
+                    <td class="p-4">${bill.paymentProofPhoto ? proofAssetHtml : '<span class="text-slate-400 italic text-xs">No Proof</span>'}</td>
+                    <td class="p-4">${auditBadgeHtml}</td>
+                `;
+                container.appendChild(tr);
+            });
+        }
+
+        function populateMeterCheckerSelectionDropdown() {
+            const dropdown = document.getElementById('checker-target-house');
+            dropdown.innerHTML = '';
+            fetch('/api/admin/clients', {
+                headers: { 'Authorization': `Bearer ${authToken}` }
+            }).then(async response => {
+                if (!response.ok) throw new Error('Unable to load clients');
+                const clients = await response.json();
+                localUsersArray = clients.map(client => ({
+                    numericId: client.id,
+                    id: client.account_number,
+                    name: client.name,
+                    role: client.role,
+                    prevRead: Number(client.previous_reading || 0),
+                    currRead: Number(client.current_reading || 0)
+                }));
+                if (localUsersArray.length === 0) {
+                const opt = document.createElement('option');
+                opt.textContent = "All operational clients evaluated for this cycle frame.";
+                dropdown.appendChild(opt);
+                dropdown.disabled = true;
+                } else {
+                dropdown.disabled = false;
+                localUsersArray.forEach(c => {
+                    const opt = document.createElement('option');
+                    opt.value = c.id;
+                    opt.textContent = `${c.name} (${c.id}) - Current Base: ${c.currRead} m³`;
+                    dropdown.appendChild(opt);
+                });
+                }
+            }).catch(error => triggerToast(error.message, 'error'));
+        }
+
+        function submitFieldReading(e) {
+            e.preventDefault();
+            const targetHouseId = document.getElementById('checker-target-house').value;
+            const rawVolumeVal = parseInt(document.getElementById('checker-volume-input').value);
+            const dueDate = document.getElementById('checker-due-date-input').value;
+            const photoFile = document.getElementById('checker-photo-input').files[0];
+
+            const foundClient = localUsersArray.find(u => u.id === targetHouseId);
+            if (!foundClient) return;
+
+            if (rawVolumeVal < foundClient.currRead) {
+                triggerToast(`Value Exception: Input cannot drop lower than existing index metrics of ${foundClient.currRead} m³`, "error");
+                return;
+            }
+
+            if (photoFile) {
+                const reader = new FileReader();
+                reader.onload = function(event) {
+                    finalizeFieldMeterEntrySubmission(foundClient, rawVolumeVal, dueDate, event.target.result);
+                };
+                reader.readAsDataURL(photoFile);
+            } else {
+                finalizeFieldMeterEntrySubmission(foundClient, rawVolumeVal, dueDate, null);
+            }
+        }
+
+        function finalizeFieldMeterEntrySubmission(client, rawVolumeVal, dueDate, base64Image) {
+            const dateObj = new Date();
+            const currentMonthYearString = dateObj.toLocaleString('default', { month: 'long', year: 'numeric' });
+            fetch('/api/admin/bill', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
+                body: JSON.stringify({
+                    userId: client.numericId,
+                    currentReading: rawVolumeVal,
+                    billingMonth: currentMonthYearString,
+                    dueDate
+                })
+            }).then(async response => {
+                const payload = await response.json();
+                if (!response.ok) throw new Error(payload.error || 'Meter submission failed');
+                triggerToast("Entry structural payload queued for Admin verification review.", "success");
+                document.getElementById('form-meter-entry').reset();
+                populateMeterCheckerSelectionDropdown();
+            }).catch(error => triggerToast(error.message, 'error'));
+        }
+
+        function renderMeterCheckerHistory() {
+            const container = document.getElementById('table-meter-history');
+            container.innerHTML = '';
+
+            const inspectorBills = localMasterBillsArray.filter(b => b.checkerId === currentUserSessionObj.id);
+
+            if (inspectorBills.length === 0) {
+                container.innerHTML = `<tr><td colspan="7" class="p-8 text-center text-slate-400 font-medium">No system records linked to this checker profile identification node.</td></tr>`;
+                return;
+            }
+
+            inspectorBills.forEach(bill => {
+                const tr = document.createElement('tr');
+                tr.className = "hover:bg-slate-50 transition";
+                
+                let badgeClass = "bg-amber-100 text-amber-800 border-amber-200";
+                if (bill.status === "Approved" || bill.status === "Pending Payment" || bill.status === "Pending Verification") badgeClass = "bg-emerald-100 text-emerald-800 border-emerald-200";
+                if (bill.status === "Rejected") badgeClass = "bg-rose-100 text-rose-800 border-rose-200 font-bold";
+
+                let errorSnippet = "";
+                if (bill.status === 'Rejected' && bill.rejectionReason) {
+                    errorSnippet = `
+                        <div class="mt-1 text-xs text-red-700 bg-red-50 p-2 rounded border border-red-100 max-w-xs">
+                            <strong>System Feedback:</strong> ${bill.rejectionReason}
+                        </div>
+                    `;
+                }
+
+                tr.innerHTML = `
+                    <td class="p-4 font-bold text-slate-900">
+                        ${bill.userName}
+                        <br><span class="text-xs text-slate-400 font-mono font-normal">${bill.userId}</span>
+                        ${errorSnippet}
+                    </td>
+                    <td class="p-4 text-slate-700 font-medium">${bill.cycle}</td>
+                    <td class="p-4 font-mono text-slate-600">${bill.prevRead} m³</td>
+                    <td class="p-4 font-mono text-slate-900 font-semibold">${bill.currRead} m³</td>
+                    <td class="p-4 font-mono font-bold text-blue-700">${bill.consumption} m³</td>
+                    <td class="p-4">
+                        <button onclick="previewImageFrame('${bill.proofPhoto}', 'Field Reading Proof')" class="text-blue-600 text-xs font-semibold hover:underline">View Asset</button>
+                    </td>
+                    <td class="p-4"><span class="px-2.5 py-1 text-xs font-semibold rounded-full border ${badgeClass}">${bill.status}</span></td>
+                `;
+                container.appendChild(tr);
+            });
+        }
+
+        function renderAdminVerificationQueue() {
+            fetch('/api/admin/pending-payments', {
+                headers: { 'Authorization': `Bearer ${authToken}` }
+            }).then(async response => {
+                if (!response.ok) throw new Error('Unable to load verification queue');
+                const bills = await response.json();
+                localMasterBillsArray = bills.map(bill => ({
+                    id: String(bill.id),
+                    userId: bill.account_number,
+                    userName: bill.name,
+                    cycle: bill.billing_month,
+                    prevRead: Number(bill.previous_reading),
+                    currRead: Number(bill.current_reading),
+                    consumption: Number(bill.consumption),
+                    totalAmount: Number(bill.total_amount),
+                    dueDate: bill.due_date,
+                    status: mapBillStatus(bill.status),
+                    proofPhoto: bill.meter_proof_data,
+                    paymentProofPhoto: bill.proof_data,
+                    depositorName: bill.depositor_name,
+                    paymentMethod: bill.payment_method,
+                    accountDetails: bill.account_details,
+                    rejectionReason: bill.rejection_reason
+                }));
+                renderAdminVerificationQueueRows();
+            }).catch(error => triggerToast(error.message, 'error'));
+        }
+
+        function renderAdminVerificationQueueRows() {
+            const container = document.getElementById('table-admin-verification-queue');
+            container.innerHTML = '';
+
+            // CRITICAL UPDATE: 'Pending Payment' statements stay inside the dashboard list until user remits payment
+            const pendingQueueBills = localMasterBillsArray.filter(b => 
+                b.status === 'Pending Admin Approval' || 
+                b.status === 'Pending Payment' ||
+                b.status === 'Pending Verification'
+            );
+
+            if (pendingQueueBills.length === 0) {
+                container.innerHTML = `<tr><td colspan="9" class="p-8 text-center text-slate-400 font-medium">Verification queue matrix clean. Zero open requests.</td></tr>`;
+                return;
+            }
+
+            pendingQueueBills.forEach(bill => {
+                const tr = document.createElement('tr');
+                tr.className = "hover:bg-slate-50/80 transition align-middle border-b border-slate-100";
+
+                let isMeterApproval = bill.status === 'Pending Admin Approval';
+                let isAwaitingPayment = bill.status === 'Pending Payment';
+                let isPaymentVerification = bill.status === 'Pending Verification';
+                
+                const meterProofLink = `<button onclick="previewImageFrame('${bill.proofPhoto}', 'Meter Hardware Proof Asset')" class="text-blue-600 font-semibold hover:underline text-xs">Inspect Meter</button>`;
+                
+                let paymentProofLink = `<span class="text-slate-400 italic text-xs">N/A</span>`;
+                let remInfo = '';
+                let actionsHtml = '';
+
+                if (isMeterApproval) {
+                    remInfo = `<span class="text-blue-500 font-medium text-xs">Awaiting Initial Review</span>`;
+                    actionsHtml = `
+                        <div class="flex justify-center space-x-1">
+                            <button onclick="executeAdminResolutionGate('${bill.id}', 'Approved')" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded transition shadow-sm">Confirm Metric</button>
+                            <button onclick="executeAdminResolutionGate('${bill.id}', 'Rejected')" class="px-2.5 py-1 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded transition shadow-sm">Reject</button>
+                        </div>
+                    `;
+                } else if (isAwaitingPayment) {
+                    remInfo = `<span class="text-slate-400 italic text-xs">No user remittance yet</span>`;
+                    actionsHtml = `
+                        <div class="flex justify-center">
+                            <span class="px-3 py-1 bg-amber-50 text-amber-700 rounded-full border border-amber-200 text-xs font-medium flex items-center space-x-1">
+                                <span>🕒</span> <span>Awaiting Client Payment</span>
+                            </span>
+                        </div>
+                    `;
+                } else if (isPaymentVerification) {
+                    paymentProofLink = `<button onclick="previewImageFrame('${bill.paymentProofPhoto}', 'Remittance Asset')" class="text-indigo-600 font-semibold hover:underline text-xs">Verify Remittance</button>`;
+                    remInfo = `<div class="max-w-[180px] truncate font-mono text-xs text-slate-600" title="${bill.accountDetails}">${bill.depositorName}<br>${bill.accountDetails}</div>`;
+                    actionsHtml = `
+                        <div class="flex justify-center space-x-1">
+                            <button onclick="executeAdminResolutionGate('${bill.id}', 'Approved')" class="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded transition shadow-sm">Approve Settle</button>
+                            <button onclick="executeAdminResolutionGate('${bill.id}', 'Rejected')" class="px-2.5 py-1 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded transition shadow-sm">Reject</button>
+                        </div>
+                    `;
+                }
+
+                tr.innerHTML = `
+                    <td class="p-4 font-bold text-slate-900">${bill.userName}<br><span class="text-xs text-slate-400 font-mono font-normal">${bill.userId}</span></td>
+                    <td class="p-4 text-xs font-bold text-slate-700">${bill.cycle}</td>
+                    <td class="p-4 font-mono text-xs">${bill.consumption} m³</td>
+                    <td class="p-4 font-bold text-slate-900">₱${bill.totalAmount.toFixed(2)}</td>
+                    <td class="p-4 text-xs font-mono text-slate-500">${bill.dueDate}</td>
+                    <td class="p-4">${meterProofLink}</td>
+                    <td class="p-4">${remInfo}</td>
+                    <td class="p-4">${paymentProofLink}</td>
+                    <td class="p-4 text-center">${actionsHtml}</td>
+                `;
+                container.appendChild(tr);
+            });
+        }
+
+       function executeAdminResolutionGate(billId, outcomeState) {
+            const bill = localMasterBillsArray.find(b => b.id === billId);
+            if (!bill) return;
+
+            const isMeterApproval = bill.status === 'Pending Admin Approval';
+            const isPaymentVerification = bill.status === 'Pending Verification';
+            
+            const title = outcomeState === 'Approved' ? "Authorize Action Pipeline" : "Reject Transaction Vector";
+            const description = outcomeState === 'Approved' 
+                ? `Approving this entry will execute status transitions inside the live database context.`
+                : `Specify the structural operational failure text below. Rejecting immediately stores this entry inside the Master Vault Log Archive history stack automatically.`;
+            
+            const btnClass = outcomeState === 'Approved' ? "bg-emerald-600 hover:bg-emerald-700 text-white" : "bg-red-600 hover:bg-red-700 text-white";
+
+            let customContainerDiv = null;
+            if (outcomeState === 'Rejected') {
+                customContainerDiv = document.createElement('div');
+                customContainerDiv.className = "w-full text-left";
+                customContainerDiv.innerHTML = `
+                    <label class="block text-xs font-bold text-slate-700 uppercase tracking-wide mb-1">Reason for Rejection (Pushed directly to history outputs)</label>
+                    <textarea id="modal-reject-reason-input" required class="w-full text-sm border border-slate-300 p-2 rounded focus:outline-none focus:border-red-500 h-20" placeholder="e.g. Blurry photo asset provided, invalid tracking metadata sequence..."></textarea>
+                `;
+            }
+
+            openConfirmationModal(title, description, outcomeState === 'Approved' ? "🎛️" : "⚠️", `Execute ${outcomeState}`, btnClass, () => {
+                const textInputObj = document.getElementById('modal-reject-reason-input');
+                const reason = textInputObj ? textInputObj.value.trim() : "Unspecified system validation failure.";
+                fetch(`/api/admin/verify-payment/${billId}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
+                    body: JSON.stringify({
+                        status: outcomeState === 'Approved' ? 'approved' : 'rejected',
+                        reason
+                    })
+                }).then(async response => {
+                    const payload = await response.json();
+                    if (!response.ok) throw new Error(payload.error || 'Verification failed');
+                    triggerToast(
+                        outcomeState === 'Approved'
+                            ? "Action approved and committed to PostgreSQL."
+                            : "Transaction rejected and filed to history.",
+                        outcomeState === 'Approved' ? 'success' : 'info'
+                    );
+                    renderAdminVerificationQueue();
+                }).catch(error => triggerToast(error.message, 'error'));
+            }, customContainerDiv);
+        }
+
+        function renderAdminHistoricalLogs() {
+            const container = document.getElementById('table-admin-history-logs');
+            container.innerHTML = '';
+
+            const masterHistoryArchive = localMasterBillsArray.filter(b => b.status === 'Approved' || b.status === 'Rejected');
+
+            if (masterHistoryArchive.length === 0) {
+                container.innerHTML = `<tr><td colspan="9" class="p-8 text-center text-slate-400 font-medium">Vault Archive log database empty.</td></tr>`;
+                return;
+            }
+
+            masterHistoryArchive.forEach(bill => {
+                const tr = document.createElement('tr');
+                tr.className = "hover:bg-slate-50 transition";
+                
+                let auditBadgeHtml = "";
+                let detailsColumnHtml = "";
+
+                if (bill.status === "Approved") {
+                    auditBadgeHtml = `<span class="px-2.5 py-0.5 text-xs font-bold rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800">Approved Ledger</span>`;
+                    detailsColumnHtml = `<div class="text-xs text-slate-500 font-mono truncate max-w-[200px]" title="${bill.accountDetails}">${bill.accountDetails || 'N/A'}</div>`;
+                } else if (bill.status === "Rejected") {
+                    auditBadgeHtml = `<span class="px-2.5 py-0.5 text-xs font-bold rounded-full bg-red-950 text-red-400 border border-red-800">Rejected Log</span>`;
+                    detailsColumnHtml = `
+                        <div class="text-xs bg-red-50 text-red-700 p-1.5 rounded border border-red-100 max-w-[250px]" title="${bill.rejectionReason}">
+                            <strong>Problem:</strong> ${bill.rejectionReason}
+                        </div>
+                    `;
+                }
+
+                const secondaryProofBtn = bill.paymentProofPhoto 
+                    ? `<button onclick="previewImageFrame('${bill.paymentProofPhoto}', 'Payment Proof Asset')" class="text-indigo-600 text-xs font-semibold hover:underline block">Payment Proof</button>` 
+                    : `<span class="text-slate-400 italic text-xs">No Payment Asset</span>`;
+
+                tr.innerHTML = `
+                    <td class="p-4 font-bold text-slate-900">${bill.userName}<br><span class="text-xs text-slate-400 font-mono">${bill.userId}</span></td>
+                    <td class="p-4 text-xs font-semibold">${bill.cycle}</td>
+                    <td class="p-4 font-mono text-xs">${bill.consumption} m³</td>
+                    <td class="p-4 font-mono font-bold text-slate-900">₱${bill.totalAmount.toFixed(2)}</td>
+                    <td class="p-4 text-xs font-medium text-slate-600">${bill.paymentMethod || 'Field Entry'}</td>
+                    <td class="p-4 text-xs text-slate-700">${bill.depositorName || 'N/A'}</td>
+                    <td class="p-4">${detailsColumnHtml}</td>
+                    <td class="p-4 space-y-1">
+                        <button onclick="previewImageFrame('${bill.proofPhoto}', 'Meter Reading Proof Asset')" class="text-blue-600 text-xs font-semibold hover:underline block">Meter Proof</button>
+                        ${secondaryProofBtn}
+                    </td>
+                    <td class="p-4">${auditBadgeHtml}</td>
+                `;
+                container.appendChild(tr);
+            });
+        }
+
+        function previewImageFrame(srcString, contextTitle) {
+            if (!srcString || srcString === 'null') {
+                triggerToast("Asset source image missing or corrupted.", "error");
+                return;
+            }
+            const img = document.createElement('img');
+            img.src = srcString;
+            img.className = "max-w-full max-h-[350px] rounded border shadow-inner object-contain bg-slate-50";
+            
+            openConfirmationModal(
+                contextTitle,
+                "Operational Inspection Gateway Terminal UI",
+                "🖼️",
+                "Close View",
+                "bg-slate-900 hover:bg-slate-800 text-white",
+                () => {},
+                img
+            );
+        }
+
+        window.addEventListener('DOMContentLoaded', () => {
+            const mainContent = document.getElementById('main-content');
+            if (mainContent && !currentUserSessionObj) {
+                mainContent.classList.add('login-page');
+            }
+            evaluateSessionAccessControls();
+        });
+    </script>
+</body>
+</html>

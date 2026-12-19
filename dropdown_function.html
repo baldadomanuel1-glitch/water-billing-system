@@ -1,0 +1,56 @@
+<script>
+/**
+ * Updated function to filter the meter checker dropdown.
+ * Only displays clients who have NOT yet had a bill created 
+ * for the current month.
+ */
+function populateMeterCheckerSelectionDropdown() {
+    const dropdown = document.getElementById('checker-target-house');
+    dropdown.innerHTML = ''; // Clear existing
+
+    // Get current cycle (e.g., "June 2026")
+    const dateObj = new Date();
+    const currentMonthYear = dateObj.toLocaleString('default', { month: 'long', year: 'numeric' });
+
+    // Filter logic: Keep only clients who DO NOT have a bill for this month
+    const availableClients = localUsersArray.filter(u => {
+        if (u.role !== 'client') return false;
+        
+        // Check if any bill exists for this specific client in the current cycle
+        const hasSubmitted = localMasterBillsArray.some(b => 
+            b.userId === u.id && b.cycle === currentMonthYear
+        );
+        
+        return !hasSubmitted; // If NOT submitted, return true (keep in list)
+    });
+
+    if (availableClients.length === 0) {
+        const opt = document.createElement('option');
+        opt.textContent = "All clients processed for this cycle.";
+        dropdown.appendChild(opt);
+        dropdown.disabled = true;
+    } else {
+        dropdown.disabled = false;
+        availableClients.forEach(c => {
+            const opt = document.createElement('option');
+            opt.value = c.id;
+            opt.textContent = `${c.name} (${c.id}) - Previous: ${c.currRead} m³`;
+            dropdown.appendChild(opt);
+        });
+    }
+}
+function finalizeFieldMeterEntrySubmission(client, rawVolumeVal, dueDate, base64Image) {
+    // ... [Your existing logic for calculating charge remains here] ...
+    
+    // ... [Your existing code that pushes to localMasterBillsArray] ...
+    
+    localMasterBillsArray.push(newGeneratedBill);
+    saveStateToStorage();
+    
+    triggerToast(`Entry submitted for ${client.name}.`, "success");
+    document.getElementById('form-meter-entry').reset();
+    
+    // THIS IS THE KEY: Refresh the dropdown immediately so the client disappears
+    populateMeterCheckerSelectionDropdown();
+}
+</script>
