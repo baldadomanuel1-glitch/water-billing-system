@@ -427,12 +427,23 @@ async function writeAudit(actorId, action, entityType, entityId, details = {}) {
   );
 }
 
-app.get('/api/health', (_req, res) => res.json({ ok: true, database: 'postgresql' }));
+app.get('/api/health', async (_req, res) => {
+  try {
+    await pool.query('SELECT 1');
+    res.json({ ok: true, database: 'postgresql' });
+  } catch (err) {
+    console.error('Database health check failed:', err && err.message ? err.message : err);
+    res.status(503).json({ ok: false, database: 'unavailable' });
+  }
+});
 
 app.post('/api/auth/login', loginLimiter, async (req, res) => {
   try {
     const email = cleanText(req.body.email, 254).toLowerCase();
     const password = String(req.body.password || '');
+    if (!isValidEmail(email) || !password) {
+      return res.status(400).json({ error: 'Valid email and password are required' });
+    }
     const result = await pool.query('SELECT * FROM users WHERE email = $1', [email]);
     if (result.rows.length === 0) return res.status(401).json({ error: 'Invalid email or password' });
     const user = result.rows[0];
@@ -445,7 +456,8 @@ app.post('/api/auth/login', loginLimiter, async (req, res) => {
     const token = jwt.sign({ id: user.id, role: user.role, name: user.name }, JWT_SECRET, { expiresIn: '30m', algorithm: 'HS256' });
     res.json({ token, role: user.role, name: user.name, account_number: user.account_number });
   } catch (err) {
-    res.status(500).json({ error: 'Login failed' });
+    console.error('Login failed:', err && err.message ? err.message : err);
+    res.status(500).json({ error: 'Login service unavailable' });
   }
 });
 
