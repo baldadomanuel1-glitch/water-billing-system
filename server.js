@@ -53,6 +53,9 @@ app.use(cors({
     ]);
     allowedOrigins.delete('');
     if (allowedOrigins.has(normalizedOrigin)) return callback(null, true);
+    if (/^https:\/\/(?:[^.]+\.)*hydroflow\.site$/.test(normalizedOrigin)) {
+      return callback(null, true);
+    }
     return callback(new Error('Origin is not allowed'));
   },
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],

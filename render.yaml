@@ -20,9 +20,9 @@ services:
           name: hydroflow-postgres
           property: connectionString
       - key: ALLOWED_ORIGINS
-        value: https://hydroflow-water-billing.onrender.com
+        value: https://hydroflow-water-billing.onrender.com,https://hydroflow.site,https://www.hydroflow.site
       - key: PUBLIC_APP_URL
-        value: https://hydroflow-water-billing.onrender.com
+        value: https://hydroflow.site
 
 databases:
   - name: hydroflow-postgres
