@@ -1,8 +1,8 @@
 @echo off
 setlocal
 if not exist .env (
-    echo Copy .env.example to .env and set DATABASE_URL before starting.
-    pause
-    exit /b 1
+    echo PostgreSQL is not configured. Starting local database setup...
+    powershell -ExecutionPolicy Bypass -File ".\scripts\setup-local-postgres.ps1"
+    if errorlevel 1 exit /b 1
 )
 npm start

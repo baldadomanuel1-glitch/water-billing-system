@@ -5,7 +5,10 @@
   "main": "server.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "start": "node server.js"
+    "start": "node server.js",
+    "setup:postgres": "powershell -ExecutionPolicy Bypass -File ./scripts/setup-local-postgres.ps1",
+    "reset:admin": "node scripts/reset-admin-password.js",
+    "reset:accounts": "node scripts/reset-admin-password.js"
   },
   "keywords": [],
   "author": "",
@@ -16,6 +19,8 @@
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^9.0.0",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.5.0",
     "pg": "^8.16.3"

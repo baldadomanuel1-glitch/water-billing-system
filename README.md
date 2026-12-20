@@ -3,16 +3,17 @@
 
 ## Run locally
 
-1. Create a PostgreSQL database.
-2. Copy `.env.example` to `.env` and set `DATABASE_URL`, `JWT_SECRET`, and admin credentials.
-3. Install dependencies:
+1. Start PostgreSQL 19 (or run `npm run setup:postgres`).
+2. Enter the PostgreSQL `postgres` password when prompted.
+3. The setup creates the `water_billing_system` database, a dedicated `hydroflow_app` role, and `.env`.
+4. Install dependencies:
 
 ```bash
 npm install
 npm start
 ```
 
-4. Open `http://localhost:5000`.
+5. Open `http://localhost:5000`.
 
 Database tables are created automatically on startup.
 

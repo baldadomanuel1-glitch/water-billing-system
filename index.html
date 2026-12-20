@@ -18,6 +18,10 @@
         .text-deep-blue { color: var(--color-deep-blue); }
         .bg-ocean-blue { background-color: var(--color-ocean-blue); }
         .border-ocean-blue { border-color: var(--color-ocean-blue); }
+        body { background: #f4f7fb; }
+        .app-card { border-radius: 1rem; border: 1px solid #e2e8f0; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.055); }
+        .metric-card { border-radius: 0.875rem; border: 1px solid #e2e8f0; background: #fff; box-shadow: 0 8px 24px rgba(15, 23, 42, 0.04); }
+        .nav-link { border-radius: 0.55rem; }
 
         .nav-link {
             transition: all 0.2s ease-in-out;
@@ -41,6 +45,66 @@
             background-color: rgba(255, 255, 255, 0.96);
             backdrop-filter: blur(4px);
         }
+
+        .notification-panel {
+            position: fixed;
+            top: 64px;
+            right: 18px;
+            width: min(380px, calc(100vw - 36px));
+            max-height: calc(100vh - 84px);
+            z-index: 60;
+        }
+
+        @media (min-width: 768px) {
+            body {
+                height: 100vh;
+                overflow: hidden;
+            }
+
+            #sidebar-nav {
+                position: sticky;
+                top: 72px;
+                height: calc(100vh - 72px);
+                overflow-y: auto;
+                overscroll-behavior: contain;
+            }
+
+            #main-content {
+                height: calc(100vh - 72px);
+                overflow-y: auto;
+            }
+        }
+
+        #sidebar-nav {
+            position: sticky;
+            top: 72px;
+            height: calc(100vh - 72px);
+            overflow-y: auto;
+            overscroll-behavior: contain;
+        }
+
+        #main-content {
+            height: calc(100vh - 72px);
+            overflow-y: auto;
+        }
+
+        @media (max-width: 767px) {
+            body {
+                height: auto;
+                overflow: visible;
+            }
+
+            #sidebar-nav {
+                position: static;
+                height: auto;
+                overflow-y: visible;
+            }
+
+            #main-content {
+                height: auto;
+                overflow-y: visible;
+            }
+        }
     </style>
 </head>
 <body class="bg-slate-50 text-slate-800 font-sans min-h-screen flex flex-col">
@@ -58,9 +122,28 @@
 
         <div id="nav-profile" class="hidden flex items-center space-x-4">
             <span id="user-display" class="font-medium text-sm border-r border-blue-800 pr-4">Welcome</span>
+            <div class="relative">
+                <button id="notification-bell" onclick="toggleNotificationPanel()" type="button" class="relative w-9 h-9 flex items-center justify-center rounded-full bg-blue-950/50 border border-blue-800 text-blue-100 hover:bg-blue-800 transition" aria-label="Notifications" aria-expanded="false">
+                    <span class="text-lg" aria-hidden="true">🔔</span>
+                    <span id="notification-badge" class="hidden absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-red-500 text-white text-[10px] font-bold leading-5 text-center border-2 border-slate-900">0</span>
+                </button>
+            </div>
             <button onclick="handleLogout()" class="bg-blue-700 hover:bg-blue-800 px-4 py-2 rounded text-sm transition shadow-sm">Logout</button>
         </div>
     </nav>
+
+    <div id="notification-panel" class="notification-panel hidden bg-white border border-slate-200 rounded-xl shadow-2xl overflow-hidden">
+        <div class="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
+            <div>
+                <h3 class="font-bold text-slate-900">Notifications</h3>
+                <p id="notification-summary" class="text-xs text-slate-500">Loading updates...</p>
+            </div>
+            <button onclick="markAllNotificationsRead()" type="button" class="text-xs font-bold text-blue-600 hover:text-blue-800">Mark all read</button>
+        </div>
+        <div id="notification-list" class="max-h-[420px] overflow-y-auto divide-y divide-slate-100 bg-white">
+            <div class="p-6 text-center text-sm text-slate-400">No notifications yet.</div>
+        </div>
+    </div>
 
     <div class="flex flex-1 flex-col md:flex-row w-full items-stretch min-h-[calc(100vh-72px)]">
         
@@ -88,6 +171,12 @@
             <div id="nav-group-admin" class="space-y-1 hidden">
                 <button onclick="switchView('admin')" id="btn-nav-admin" class="nav-link w-full text-left flex items-center space-x-3 px-3 py-2.5 rounded text-sm hover:text-slate-200 font-medium">
                     <span>⚙️</span> <span>Verify Pending Queue</span>
+                </button>
+                <button onclick="switchView('admin-accounts')" id="btn-nav-admin-accounts" class="nav-link w-full text-left flex items-center space-x-3 px-3 py-2.5 rounded text-sm hover:text-slate-200 font-medium">
+                    <span>👥</span> <span>Account Management</span>
+                </button>
+                <button onclick="switchView('admin-reports')" id="btn-nav-admin-reports" class="nav-link w-full text-left flex items-center space-x-3 px-3 py-2.5 rounded text-sm hover:text-slate-200 font-medium">
+                    <span>📈</span> <span>Reports & Settings</span>
                 </button>
                 <button onclick="switchView('admin-history')" id="btn-nav-admin-history" class="nav-link w-full text-left flex items-center space-x-3 px-3 py-2.5 rounded text-sm hover:text-slate-200 font-medium">
                     <span>🗄️</span> <span>Historical Settlement Logs</span>
@@ -145,6 +234,16 @@
                         <label class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Full Legal Name</label>
                         <input id="register-name" type="text" required class="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-blue-500 text-sm" placeholder="John Doe">
                     </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Phone Number</label>
+                            <input id="register-phone" type="tel" class="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-blue-500 text-sm" placeholder="0912 345 6789">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Service Address</label>
+                            <input id="register-address" type="text" class="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-blue-500 text-sm" placeholder="House and street">
+                        </div>
+                    </div>
                     <div>
                         <label class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Account Framework Number</label>
                         <input id="register-account-number" type="text" required class="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-blue-500 text-sm" placeholder="HF-HOUSE-303">
@@ -167,6 +266,12 @@
             </section>
 
             <section id="view-client" class="hidden space-y-6">
+                <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div class="metric-card p-4"><p class="text-xs font-bold uppercase tracking-wider text-slate-500">Current Reading</p><p id="summary-current-reading" class="mt-2 text-2xl font-bold text-slate-900">-- m³</p></div>
+                    <div class="metric-card p-4"><p class="text-xs font-bold uppercase tracking-wider text-slate-500">Outstanding</p><p id="summary-outstanding-count" class="mt-2 text-2xl font-bold text-slate-900">0</p></div>
+                    <div class="metric-card p-4"><p class="text-xs font-bold uppercase tracking-wider text-slate-500">Amount Due</p><p id="summary-outstanding-amount" class="mt-2 text-2xl font-bold text-blue-700">₱0.00</p></div>
+                    <div class="metric-card p-4"><p class="text-xs font-bold uppercase tracking-wider text-slate-500">Paid Bills</p><p id="summary-paid-count" class="mt-2 text-2xl font-bold text-emerald-600">0</p></div>
+                </div>
                 <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
                     <div class="lg:col-span-2 space-y-6">
                         <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
@@ -248,9 +353,9 @@
 
                                 <div id="dynamic-payment-fields" class="space-y-3 pt-2 border-t border-slate-100"></div>
 
-                                <div>
+                                <div id="payment-proof-section">
                                     <label for="client-proof-input" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Upload Remittance Proof (Image)</label>
-                                    <input id="client-proof-input" type="file" accept="image/*" required class="w-full px-3 py-2 border border-slate-300 rounded text-xs file:mr-4 file:py-1 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100">
+                                    <input id="client-proof-input" type="file" accept="image/*" class="w-full px-3 py-2 border border-slate-300 rounded text-xs file:mr-4 file:py-1 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100">
                                 </div>
 
                                 <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-medium py-2.5 rounded transition shadow-sm uppercase tracking-wide font-bold text-xs">
@@ -278,6 +383,7 @@
                                     <th class="p-4">Method Utilized</th>
                                     <th class="p-4">Payment Proof</th>
                                     <th class="p-4">Audit Status</th>
+                                <th class="p-4">Receipt</th>
                                 </tr>
                             </thead>
                             <tbody id="table-client-history-bills" class="divide-y divide-slate-200 text-sm"></tbody>
@@ -353,6 +459,13 @@
                     <h2 class="text-xl font-bold text-slate-900 mb-1">Active Queue Verification Ledger</h2>
                     <p class="text-sm text-slate-500">Review pending inputs, inspect field hardware images, and parse user incoming remittance receipts.</p>
                 </div>
+                <div class="grid grid-cols-2 lg:grid-cols-5 gap-4">
+                    <div class="metric-card p-4"><p class="text-xs font-bold uppercase text-slate-500">Total Revenue</p><p id="metric-revenue" class="mt-2 text-xl font-bold text-emerald-600">₱0.00</p></div>
+                    <div class="metric-card p-4"><p class="text-xs font-bold uppercase text-slate-500">Unpaid Bills</p><p id="metric-unpaid" class="mt-2 text-xl font-bold text-slate-900">0</p></div>
+                    <div class="metric-card p-4"><p class="text-xs font-bold uppercase text-slate-500">Overdue</p><p id="metric-overdue" class="mt-2 text-xl font-bold text-red-600">0</p></div>
+                    <div class="metric-card p-4"><p class="text-xs font-bold uppercase text-slate-500">Active Clients</p><p id="metric-clients" class="mt-2 text-xl font-bold text-slate-900">0</p></div>
+                    <div class="metric-card p-4"><p class="text-xs font-bold uppercase text-slate-500">Pending Payments</p><p id="metric-pending" class="mt-2 text-xl font-bold text-indigo-600">0</p></div>
+                </div>
 
                 <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
                     <div class="px-6 py-4 bg-slate-50 border-b border-slate-200 flex justify-between items-center">
@@ -408,6 +521,49 @@
                 </div>
             </section>
 
+            <section id="view-admin-accounts" class="hidden space-y-6">
+                <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm flex flex-col sm:flex-row justify-between gap-4">
+                    <div><h2 class="text-xl font-bold text-slate-900">Account Management</h2><p class="text-sm text-slate-500">Create and manage customer and checker accounts.</p></div>
+                    <button onclick="openCreateAccountModal()" class="h-fit px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-bold hover:bg-blue-700">+ Create Account</button>
+                </div>
+                <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+                    <input id="account-search" oninput="renderAdminAccounts()" type="search" placeholder="Search name, email, or account number" class="w-full px-3 py-2.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-blue-500">
+                </div>
+                <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+                    <div class="overflow-x-auto"><table class="w-full text-left border-collapse min-w-[800px]"><thead><tr class="bg-slate-50 text-xs uppercase text-slate-600"><th class="p-4">Account</th><th class="p-4">Contact</th><th class="p-4">Address</th><th class="p-4">Meter</th><th class="p-4">Status</th><th class="p-4 text-center">Action</th></tr></thead><tbody id="table-admin-accounts" class="divide-y text-sm"></tbody></table></div>
+                </div>
+            </section>
+
+            <section id="view-admin-reports" class="hidden space-y-6">
+                <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm"><h2 class="text-xl font-bold text-slate-900">Reports & Billing Settings</h2><p class="text-sm text-slate-500">Filter billing records, review transactions, configure tariffs, and publish notices.</p></div>
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                    <div class="lg:col-span-2 bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
+                        <h3 class="font-bold text-slate-900">Billing Report</h3>
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <input id="report-from" type="date" class="px-3 py-2 border border-slate-300 rounded text-sm">
+                            <input id="report-to" type="date" class="px-3 py-2 border border-slate-300 rounded text-sm">
+                            <button onclick="generateBillingReport()" class="px-4 py-2 bg-slate-900 text-white rounded text-sm font-bold">Generate CSV</button>
+                        </div>
+                        <div id="report-summary" class="grid grid-cols-2 sm:grid-cols-4 gap-3"></div>
+                    </div>
+                    <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
+                        <h3 class="font-bold text-slate-900">Residential Tariff</h3>
+                        <div id="tariff-fields"></div>
+                    </div>
+                </div>
+                <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
+                    <h3 class="font-bold text-slate-900">Service Notice</h3>
+                    <div class="grid grid-cols-1 md:grid-cols-5 gap-3">
+                        <input id="notice-title" type="text" placeholder="Notice title" class="px-3 py-2 border border-slate-300 rounded text-sm">
+                        <select id="notice-type" class="px-3 py-2 border border-slate-300 rounded text-sm"><option value="announcement">Announcement</option><option value="maintenance">Maintenance</option><option value="advisory">Advisory</option></select>
+                        <select id="notice-audience" class="px-3 py-2 border border-slate-300 rounded text-sm"><option value="all">All users</option><option value="client">Clients</option><option value="checker">Checkers</option></select>
+                        <input id="notice-ends" type="datetime-local" class="px-3 py-2 border border-slate-300 rounded text-sm">
+                        <button onclick="publishServiceNotice()" class="px-4 py-2 bg-blue-600 text-white rounded text-sm font-bold">Publish</button>
+                    </div>
+                    <textarea id="notice-message" placeholder="Notice message" class="w-full h-24 px-3 py-2 border border-slate-300 rounded text-sm"></textarea>
+                </div>
+            </section>
+
             <section id="view-account-settings" class="hidden max-w-xl mx-auto space-y-6">
                 <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
                     <h2 class="text-xl font-bold text-slate-900 mb-1">Systemic Profile & Security Settings</h2>
@@ -423,6 +579,10 @@
                         <div>
                             <label for="settings-email" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">System Account Handle (Email)</label>
                             <input id="settings-email" type="email" required class="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-blue-500 text-sm">
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div><label for="settings-phone" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Phone Number</label><input id="settings-phone" type="tel" class="w-full px-3 py-2 border border-slate-300 rounded text-sm"></div>
+                            <div><label for="settings-address" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Service Address</label><input id="settings-address" type="text" class="w-full px-3 py-2 border border-slate-300 rounded text-sm"></div>
                         </div>
                         <div class="pt-4 border-t border-slate-100">
                             <h4 class="text-sm font-bold text-slate-900 mb-3">Security Passphrase Vault Modification</h4>
@@ -613,7 +773,7 @@
         }
 
         function switchView(targetViewId) {
-            const views = ['view-login', 'view-register', 'view-client', 'view-client-history', 'view-meter-check', 'view-meter-history', 'view-admin', 'view-admin-history', 'view-account-settings', 'view-user', 'view-privacy-terms'];
+            const views = ['view-login', 'view-register', 'view-client', 'view-client-history', 'view-meter-check', 'view-meter-history', 'view-admin', 'view-admin-history', 'view-admin-accounts', 'view-admin-reports', 'view-account-settings', 'view-user', 'view-privacy-terms'];
             views.forEach(v => {
                 const element = document.getElementById(v);
                 if (element) element.classList.add('hidden');
@@ -638,8 +798,13 @@
             if (targetViewId === 'client-history') renderClientHistory();
             if (targetViewId === 'meter-check') populateMeterCheckerSelectionDropdown();
             if (targetViewId === 'meter-history') renderMeterCheckerHistory();
-            if (targetViewId === 'admin') renderAdminVerificationQueue();
+            if (targetViewId === 'admin') {
+                renderAdminMetrics();
+                renderAdminVerificationQueue();
+            }
             if (targetViewId === 'admin-history') renderAdminHistoricalLogs();
+            if (targetViewId === 'admin-accounts') renderAdminAccounts();
+            if (targetViewId === 'admin-reports') loadAdminReports();
             if (targetViewId === 'account-settings') loadAccountSettingsForm();
             if (targetViewId === 'user') loadUserProfile();
             if (targetViewId === 'privacy-terms') loadPrivacyTerms();
@@ -680,30 +845,20 @@
             });
         }
 
-        function fillAdminDefaultCredentials() {
-            document.getElementById('login-email').value = 'admin@water.com';
-            document.getElementById('login-password').value = 'admin';
-            document.getElementById('login-error').classList.add('hidden');
-        }
-
-        function fillCheckerDefaultCredentials() {
-            document.getElementById('login-email').value = 'checker@water.com';
-            document.getElementById('login-password').value = 'checker';
-            document.getElementById('login-error').classList.add('hidden');
-        }
-
         function handleRegister(e) {
             e.preventDefault();
             const name = document.getElementById('register-name').value.trim();
             const accountNum = document.getElementById('register-account-number').value.trim();
             const email = document.getElementById('register-email').value.trim();
             const password = document.getElementById('register-password').value;
+            const phone = document.getElementById('register-phone').value.trim();
+            const address = document.getElementById('register-address').value.trim();
             const errorDiv = document.getElementById('register-error');
 
             fetch('/api/auth/register', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name, email, password })
+                body: JSON.stringify({ name, email, password, phone, address })
             }).then(response => response.json().then(payload => ({ response, payload })))
             .then(({ response, payload }) => {
                 if (!response.ok) throw new Error(payload.error || 'Registration failed');
@@ -719,12 +874,84 @@
         function handleLogout() {
             authToken = null;
             currentUserSessionObj = null;
+            if (window.notificationPollingTimer) clearInterval(window.notificationPollingTimer);
+            document.getElementById('notification-panel').classList.add('hidden');
+            document.getElementById('notification-badge').classList.add('hidden');
             document.getElementById('nav-profile').classList.add('hidden');
             document.getElementById('sidebar-nav').classList.add('hidden');
             document.getElementById('realtime-ticker').classList.add('hidden');
             document.getElementById('form-login').reset();
             switchView('login');
             triggerToast("Session context flushed.", "info");
+        }
+
+        async function loadNotifications() {
+            if (!authToken) return;
+            try {
+                const response = await fetch('/api/notifications', {
+                    headers: { 'Authorization': `Bearer ${authToken}` },
+                    cache: 'no-store'
+                });
+                if (!response.ok) throw new Error('Unable to load notifications');
+                const payload = await response.json();
+                const badge = document.getElementById('notification-badge');
+                badge.textContent = payload.unreadCount > 99 ? '99+' : String(payload.unreadCount);
+                badge.classList.toggle('hidden', payload.unreadCount === 0);
+                document.getElementById('notification-summary').textContent =
+                    payload.unreadCount === 0
+                        ? 'You are all caught up'
+                        : `${payload.unreadCount} unread update${payload.unreadCount === 1 ? '' : 's'}`;
+
+                const list = document.getElementById('notification-list');
+                if (!payload.notifications.length) {
+                    list.innerHTML = '<div class="p-6 text-center text-sm text-slate-400">No notifications yet.</div>';
+                    return;
+                }
+                list.innerHTML = payload.notifications.map(notification => `
+                    <button type="button" onclick="markNotificationRead(${notification.id})"
+                        class="w-full text-left p-4 hover:bg-slate-50 transition ${notification.is_read ? '' : 'bg-blue-50/70'}">
+                        <div class="flex items-start justify-between gap-3">
+                            <div class="min-w-0">
+                                <p class="font-bold text-sm text-slate-900">${notification.title}</p>
+                                <p class="mt-1 text-xs leading-relaxed text-slate-600">${notification.message}</p>
+                            </div>
+                            ${notification.is_read ? '' : '<span class="mt-1 w-2 h-2 shrink-0 rounded-full bg-blue-600"></span>'}
+                        </div>
+                        <p class="mt-2 text-[10px] font-medium uppercase tracking-wide text-slate-400">${notification.notification_type}</p>
+                    </button>
+                `).join('');
+            } catch (error) {
+                console.warn(error.message);
+            }
+        }
+
+        function toggleNotificationPanel() {
+            const panel = document.getElementById('notification-panel');
+            const bell = document.getElementById('notification-bell');
+            const opening = panel.classList.contains('hidden');
+            panel.classList.toggle('hidden', !opening);
+            bell.setAttribute('aria-expanded', String(opening));
+            if (opening) loadNotifications();
+        }
+
+        async function markNotificationRead(notificationId) {
+            try {
+                await fetch(`/api/notifications/${notificationId}/read`, {
+                    method: 'PATCH',
+                    headers: { 'Authorization': `Bearer ${authToken}` }
+                });
+                await loadNotifications();
+            } catch (_) {}
+        }
+
+        async function markAllNotificationsRead() {
+            try {
+                await fetch('/api/notifications/read-all', {
+                    method: 'PATCH',
+                    headers: { 'Authorization': `Bearer ${authToken}` }
+                });
+                await loadNotifications();
+            } catch (_) {}
         }
 
         function evaluateSessionAccessControls() {
@@ -737,6 +964,9 @@
             document.getElementById('nav-profile').classList.remove('hidden');
             document.getElementById('sidebar-nav').classList.remove('hidden');
             document.getElementById('realtime-ticker').classList.remove('hidden');
+            loadNotifications();
+            if (window.notificationPollingTimer) clearInterval(window.notificationPollingTimer);
+            window.notificationPollingTimer = setInterval(loadNotifications, 30000);
 
             document.getElementById('nav-group-client').classList.add('hidden');
             document.getElementById('nav-group-checker').classList.add('hidden');
@@ -759,6 +989,13 @@
             document.getElementById('settings-name').value = currentUserSessionObj.name;
             document.getElementById('settings-email').value = currentUserSessionObj.email;
             document.getElementById('settings-password').value = '';
+            fetch('/api/profile', { headers: {'Authorization':`Bearer ${authToken}`} })
+                .then(async response => {
+                    if (!response.ok) return;
+                    const payload = await response.json();
+                    document.getElementById('settings-phone').value = payload.user.phone || '';
+                    document.getElementById('settings-address').value = payload.user.address || '';
+                }).catch(() => {});
         }
 
         function loadUserProfile() {
@@ -770,36 +1007,60 @@
         }
 
         async function loadPrivacyTerms() {
-            try {
-                const response = await fetch('/api/privacy-terms');
-                if (!response.ok) return;
+            const contentCard = document.getElementById('privacy-terms-content');
+            if (!contentCard) return;
 
-                const payload = await response.json();
-                if (!payload.terms || payload.terms.length === 0) return;
+            const sectionMap = {
+                privacy_policy: 'Privacy Policy',
+                data_protection: 'Data Protection',
+                terms_of_use: 'Terms of Use'
+            };
 
-                const sectionMap = {
-                    privacy_policy: 'Privacy Policy',
-                    data_protection: 'Data Protection',
-                    terms_of_use: 'Terms of Use'
-                };
+            for (let attempt = 0; attempt < 2; attempt++) {
+                try {
+                    const controller = new AbortController();
+                    const timeoutId = setTimeout(() => controller.abort(), 5000);
+                    const response = await fetch('/api/privacy-terms', {
+                        cache: 'no-store',
+                        signal: controller.signal
+                    });
+                    clearTimeout(timeoutId);
 
-                const contentCard = document.getElementById('privacy-terms-content');
-                if (!contentCard) return;
+                    if (!response.ok) throw new Error(`Terms request failed (${response.status})`);
+                    const payload = await response.json();
+                    if (!payload.terms || payload.terms.length === 0) throw new Error('No terms found');
 
-                const dynamicSections = payload.terms.map(term => `
-                    <div>
-                        <h3 class="font-bold text-slate-900 mb-2">${sectionMap[term.section_key] || term.title}</h3>
-                        <p class="text-sm text-slate-600 leading-relaxed">${term.content}</p>
-                    </div>
-                `).join('');
+                    const dynamicSections = payload.terms.map(term => `
+                        <div>
+                            <h3 class="font-bold text-slate-900 mb-2">${sectionMap[term.section_key] || term.title}</h3>
+                            <p class="text-sm text-slate-600 leading-relaxed">${term.content}</p>
+                        </div>
+                    `).join('');
 
-                contentCard.innerHTML = `<div>${dynamicSections.join('')}</div>
-                    <div class="border-t border-slate-100 pt-4 mt-6">
-                        <p class="text-xs text-slate-500">Last updated: ${new Date(payload.terms[0].updated_at).getFullYear() || '2026'}</p>
-                    </div>`;
-            } catch (_) {
-                triggerToast("Privacy terms could not be loaded.", "error");
+                    const updatedAt = payload.terms
+                        .map(term => new Date(term.updated_at).getTime())
+                        .filter(value => Number.isFinite(value))
+                        .reduce((latest, value) => Math.max(latest, value), 0);
+                    const updatedYear = updatedAt
+                        ? new Date(updatedAt).getFullYear()
+                        : new Date().getFullYear();
+
+                    contentCard.innerHTML = `${dynamicSections}
+                        <div class="border-t border-slate-100 pt-4 mt-6">
+                            <p class="text-xs text-slate-500">Last updated: ${updatedYear}</p>
+                        </div>`;
+                    return;
+                } catch (_) {
+                    if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 300));
+                }
             }
+
+            contentCard.innerHTML = `
+                <div class="rounded-lg border border-amber-200 bg-amber-50 p-4">
+                    <p class="text-sm font-bold text-amber-900">Terms service is temporarily unavailable</p>
+                    <p class="mt-1 text-sm text-amber-800">Please refresh this page. Your account and billing data are unaffected.</p>
+                </div>`;
+            triggerToast("Privacy terms service retry failed.", "error");
         }
 
         function updateAccountConfigurations(e) {
@@ -807,11 +1068,13 @@
             const name = document.getElementById('settings-name').value.trim();
             const email = document.getElementById('settings-email').value.trim();
             const password = document.getElementById('settings-password').value;
+            const phone = document.getElementById('settings-phone').value.trim();
+            const address = document.getElementById('settings-address').value.trim();
 
             fetch('/api/profile', {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
-                body: JSON.stringify({ name, email, password })
+                body: JSON.stringify({ name, email, password, phone, address })
             }).then(response => response.json().then(payload => ({ response, payload })))
             .then(({ response, payload }) => {
                 if (!response.ok) throw new Error(payload.error || 'Profile update failed');
@@ -860,7 +1123,25 @@
                     rejectionReason: bill.rejection_reason
                 }));
             }).catch(error => triggerToast(error.message, 'error'))
-              .finally(() => renderClientDashboardRows());
+              .finally(() => {
+                  renderClientDashboardRows();
+                  updateClientSummaryCards();
+              });
+        }
+
+        function updateClientSummaryCards() {
+            const outstanding = localMasterBillsArray.filter(b =>
+                b.status === 'Unpaid' ||
+                b.status === 'Pending Payment' ||
+                b.status === 'Pending Admin Approval' ||
+                b.status === 'Pending Verification'
+            );
+            const paid = localMasterBillsArray.filter(b => b.status === 'Approved');
+            document.getElementById('summary-current-reading').textContent = `${currentUserSessionObj.currRead || 0} m³`;
+            document.getElementById('summary-outstanding-count').textContent = String(outstanding.length);
+            document.getElementById('summary-outstanding-amount').textContent =
+                `₱${outstanding.reduce((sum, bill) => sum + Number(bill.totalAmount || 0), 0).toFixed(2)}`;
+            document.getElementById('summary-paid-count').textContent = String(paid.length);
         }
 
         function mapBillStatus(status) {
@@ -958,9 +1239,11 @@
                         <input id="pay-meta-ref" type="text" required class="w-full border px-3 py-2 rounded text-xs focus:outline-none focus:border-blue-500 font-mono" placeholder="12-Digit Ref ID">
                     </div>
                 `;
+                document.getElementById('payment-proof-section').classList.remove('hidden');
             } else {
                 qrContainer.innerHTML = `<img src="${MOCK_QRS.bank}" class="w-full h-full object-contain" alt="Bank QR">`;
                 routingDetails.textContent = "METROBANK: 4432-8871-09";
+                document.getElementById('payment-proof-section').classList.remove('hidden');
                 container.innerHTML = `
                     <div class="grid grid-cols-2 gap-2">
                         <div>
@@ -1035,7 +1318,7 @@
             );
 
             if (historicalBills.length === 0) {
-                container.innerHTML = `<tr><td colspan="6" class="p-8 text-center text-slate-400 font-medium">No historically finalized settlement items found.</td></tr>`;
+                container.innerHTML = `<tr><td colspan="7" class="p-8 text-center text-slate-400 font-medium">No historically finalized settlement items found.</td></tr>`;
                 return;
             }
 
@@ -1067,6 +1350,9 @@
                     <td class="p-4 text-slate-500 text-xs">${bill.paymentMethod || 'Field Metric Vector'}</td>
                     <td class="p-4">${bill.paymentProofPhoto ? proofAssetHtml : '<span class="text-slate-400 italic text-xs">No Proof</span>'}</td>
                     <td class="p-4">${auditBadgeHtml}</td>
+                    <td class="p-4">${bill.status === 'Approved'
+                        ? `<button onclick="downloadReceipt('${bill.id}')" class="px-3 py-1.5 bg-slate-900 text-white text-xs font-bold rounded hover:bg-slate-800 transition">Receipt</button>`
+                        : '<span class="text-slate-400 text-xs">N/A</span>'}</td>
                 `;
                 container.appendChild(tr);
             });
@@ -1141,7 +1427,8 @@
                     userId: client.numericId,
                     currentReading: rawVolumeVal,
                     billingMonth: currentMonthYearString,
-                    dueDate
+                    dueDate,
+                    meterProofData: base64Image
                 })
             }).then(async response => {
                 const payload = await response.json();
@@ -1155,48 +1442,222 @@
         function renderMeterCheckerHistory() {
             const container = document.getElementById('table-meter-history');
             container.innerHTML = '';
-
-            const inspectorBills = localMasterBillsArray.filter(b => b.checkerId === currentUserSessionObj.id);
-
-            if (inspectorBills.length === 0) {
-                container.innerHTML = `<tr><td colspan="7" class="p-8 text-center text-slate-400 font-medium">No system records linked to this checker profile identification node.</td></tr>`;
-                return;
-            }
-
-            inspectorBills.forEach(bill => {
+            fetch('/api/checker/history', {
+                headers: { 'Authorization': `Bearer ${authToken}` }
+            }).then(async response => {
+                if (!response.ok) throw new Error('Unable to load meter reading history');
+                const bills = await response.json();
+                if (bills.length === 0) {
+                    container.innerHTML = `<tr><td colspan="7" class="p-8 text-center text-slate-400 font-medium">No system records linked to this checker profile identification node.</td></tr>`;
+                    return;
+                }
+                bills.forEach(bill => {
                 const tr = document.createElement('tr');
                 tr.className = "hover:bg-slate-50 transition";
-                
+                const status = mapBillStatus(bill.status);
                 let badgeClass = "bg-amber-100 text-amber-800 border-amber-200";
-                if (bill.status === "Approved" || bill.status === "Pending Payment" || bill.status === "Pending Verification") badgeClass = "bg-emerald-100 text-emerald-800 border-emerald-200";
-                if (bill.status === "Rejected") badgeClass = "bg-rose-100 text-rose-800 border-rose-200 font-bold";
+                if (status === "Approved" || status === "Pending Payment" || status === "Pending Verification") badgeClass = "bg-emerald-100 text-emerald-800 border-emerald-200";
+                if (status === "Rejected") badgeClass = "bg-rose-100 text-rose-800 border-rose-200 font-bold";
 
                 let errorSnippet = "";
-                if (bill.status === 'Rejected' && bill.rejectionReason) {
+                if (status === 'Rejected' && bill.rejection_reason) {
                     errorSnippet = `
                         <div class="mt-1 text-xs text-red-700 bg-red-50 p-2 rounded border border-red-100 max-w-xs">
-                            <strong>System Feedback:</strong> ${bill.rejectionReason}
+                            <strong>System Feedback:</strong> ${bill.rejection_reason}
                         </div>
                     `;
                 }
 
                 tr.innerHTML = `
                     <td class="p-4 font-bold text-slate-900">
-                        ${bill.userName}
-                        <br><span class="text-xs text-slate-400 font-mono font-normal">${bill.userId}</span>
+                        ${bill.name}
+                        <br><span class="text-xs text-slate-400 font-mono font-normal">${bill.account_number}</span>
                         ${errorSnippet}
                     </td>
-                    <td class="p-4 text-slate-700 font-medium">${bill.cycle}</td>
-                    <td class="p-4 font-mono text-slate-600">${bill.prevRead} m³</td>
-                    <td class="p-4 font-mono text-slate-900 font-semibold">${bill.currRead} m³</td>
+                    <td class="p-4 text-slate-700 font-medium">${bill.billing_month}</td>
+                    <td class="p-4 font-mono text-slate-600">${bill.previous_reading} m³</td>
+                    <td class="p-4 font-mono text-slate-900 font-semibold">${bill.current_reading} m³</td>
                     <td class="p-4 font-mono font-bold text-blue-700">${bill.consumption} m³</td>
                     <td class="p-4">
-                        <button onclick="previewImageFrame('${bill.proofPhoto}', 'Field Reading Proof')" class="text-blue-600 text-xs font-semibold hover:underline">View Asset</button>
+                        <button onclick="previewImageFrame('${bill.meter_proof_data || ''}', 'Field Reading Proof')" class="text-blue-600 text-xs font-semibold hover:underline">View Asset</button>
                     </td>
-                    <td class="p-4"><span class="px-2.5 py-1 text-xs font-semibold rounded-full border ${badgeClass}">${bill.status}</span></td>
+                    <td class="p-4"><span class="px-2.5 py-1 text-xs font-semibold rounded-full border ${badgeClass}">${status}</span></td>
                 `;
                 container.appendChild(tr);
-            });
+                });
+            }).catch(error => triggerToast(error.message, 'error'));
+        }
+
+        function renderAdminMetrics() {
+            fetch('/api/admin/metrics', {
+                headers: { 'Authorization': `Bearer ${authToken}` }
+            }).then(async response => {
+                if (!response.ok) throw new Error('Unable to load metrics');
+                const metrics = await response.json();
+                document.getElementById('metric-revenue').textContent = `₱${Number(metrics.totalRevenue).toFixed(2)}`;
+                document.getElementById('metric-unpaid').textContent = metrics.unpaidBillsCount;
+                document.getElementById('metric-overdue').textContent = metrics.overdueBillsCount;
+                document.getElementById('metric-clients').textContent = metrics.totalActiveClients;
+                document.getElementById('metric-pending').textContent = metrics.pendingTransactionsCount;
+            }).catch(error => triggerToast(error.message, 'error'));
+        }
+
+        function openCreateAccountModal() {
+            const form = document.createElement('div');
+            form.className = 'grid grid-cols-1 sm:grid-cols-2 gap-3';
+            form.innerHTML = `
+                <input id="new-account-name" type="text" placeholder="Full name" class="px-3 py-2 border rounded text-sm">
+                <input id="new-account-email" type="email" placeholder="Email address" class="px-3 py-2 border rounded text-sm">
+                <input id="new-account-phone" type="tel" placeholder="Phone" class="px-3 py-2 border rounded text-sm">
+                <input id="new-account-address" type="text" placeholder="Service address" class="px-3 py-2 border rounded text-sm">
+                <select id="new-account-role" class="px-3 py-2 border rounded text-sm"><option value="client">Client</option><option value="checker">Meter Checker</option></select>
+                <input id="new-account-password" type="password" value="Welcome123!" class="px-3 py-2 border rounded text-sm">`;
+            openConfirmationModal(
+                'Create Account',
+                'Create a customer or meter checker account with a temporary password.',
+                '👤',
+                'Create',
+                'bg-blue-600 hover:bg-blue-700 text-white',
+                () => {
+                    const payload = {
+                        name: document.getElementById('new-account-name').value.trim(),
+                        email: document.getElementById('new-account-email').value.trim(),
+                        phone: document.getElementById('new-account-phone').value.trim(),
+                        address: document.getElementById('new-account-address').value.trim(),
+                        role: document.getElementById('new-account-role').value,
+                        password: document.getElementById('new-account-password').value
+                    };
+                    fetch('/api/admin/accounts', {
+                        method: 'POST',
+                        headers: {'Content-Type':'application/json','Authorization':`Bearer ${authToken}`},
+                        body: JSON.stringify(payload)
+                    }).then(async response => {
+                        const result = await response.json();
+                        if (!response.ok) throw new Error(result.error || 'Account creation failed');
+                        triggerToast('Account created successfully.', 'success');
+                        renderAdminAccounts();
+                    }).catch(error => triggerToast(error.message, 'error'));
+                },
+                form
+            );
+        }
+
+        function renderAdminAccounts() {
+            fetch('/api/admin/clients', { headers: {'Authorization':`Bearer ${authToken}`} })
+                .then(async response => {
+                    if (!response.ok) throw new Error('Unable to load accounts');
+                    const accounts = await response.json();
+                    const search = (document.getElementById('account-search')?.value || '').toLowerCase();
+                    const filtered = accounts.filter(account =>
+                        `${account.name} ${account.email} ${account.account_number}`.toLowerCase().includes(search)
+                    );
+                    const container = document.getElementById('table-admin-accounts');
+                    container.innerHTML = filtered.length ? '' : '<tr><td colspan="6" class="p-8 text-center text-slate-400">No accounts found.</td></tr>';
+                    filtered.forEach(account => {
+                        const tr = document.createElement('tr');
+                        tr.innerHTML = `
+                            <td class="p-4"><strong>${account.name}</strong><br><span class="text-xs text-slate-500 font-mono">${account.account_number}</span></td>
+                            <td class="p-4">${account.email}<br><span class="text-xs text-slate-500">${account.phone || 'No phone'}</span></td>
+                            <td class="p-4 text-slate-600">${account.address || 'No address'}</td>
+                            <td class="p-4 font-mono">${account.current_reading || 0} m³</td>
+                            <td class="p-4"><span class="px-2 py-1 rounded-full text-xs font-bold ${account.status === 'active' ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}">${account.status || 'active'}</span></td>
+                            <td class="p-4 text-center"><button onclick="setAccountStatus(${account.id}, '${account.status === 'suspended' ? 'active' : 'suspended'}')" class="px-3 py-1.5 border rounded text-xs font-bold ${account.status === 'suspended' ? 'text-emerald-700' : 'text-red-700'}">${account.status === 'suspended' ? 'Reactivate' : 'Suspend'}</button></td>`;
+                        container.appendChild(tr);
+                    });
+                }).catch(error => triggerToast(error.message, 'error'));
+        }
+
+        function setAccountStatus(userId, status) {
+            fetch(`/api/admin/accounts/${userId}/status`, {
+                method: 'PATCH',
+                headers: {'Content-Type':'application/json','Authorization':`Bearer ${authToken}`},
+                body: JSON.stringify({status})
+            }).then(async response => {
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.error || 'Status update failed');
+                triggerToast(`Account ${status}.`, 'success');
+                renderAdminAccounts();
+            }).catch(error => triggerToast(error.message, 'error'));
+        }
+
+        function loadAdminReports() {
+            fetch('/api/admin/tariffs', { headers: {'Authorization':`Bearer ${authToken}`} })
+                .then(async response => {
+                    if (!response.ok) throw new Error('Unable to load tariff');
+                    const tariffs = await response.json();
+                    const tariff = tariffs[0];
+                    if (!tariff) return;
+                    document.getElementById('tariff-fields').innerHTML = `
+                        <input id="tariff-rate" type="number" min="0" step="0.01" value="${tariff.rate_per_m3}" class="w-full px-3 py-2 border rounded text-sm mb-3">
+                        <label class="block text-xs font-bold text-slate-500 mb-1">Rate per m³</label>
+                        <input id="tariff-minimum" type="number" min="0" step="0.01" value="${tariff.minimum_charge}" class="w-full px-3 py-2 border rounded text-sm mb-3">
+                        <label class="block text-xs font-bold text-slate-500 mb-1">Minimum charge</label>
+                        <button onclick="saveTariff(${tariff.id})" class="w-full px-4 py-2 bg-emerald-600 text-white rounded text-sm font-bold">Save Tariff</button>`;
+                }).catch(error => triggerToast(error.message, 'error'));
+        }
+
+        function saveTariff(tariffId) {
+            fetch(`/api/admin/tariffs/${tariffId}`, {
+                method: 'PUT',
+                headers: {'Content-Type':'application/json','Authorization':`Bearer ${authToken}`},
+                body: JSON.stringify({
+                    ratePerM3: document.getElementById('tariff-rate').value,
+                    minimumCharge: document.getElementById('tariff-minimum').value
+                })
+            }).then(async response => {
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.error || 'Tariff update failed');
+                triggerToast('Tariff updated.', 'success');
+            }).catch(error => triggerToast(error.message, 'error'));
+        }
+
+        function publishServiceNotice() {
+            const payload = {
+                title: document.getElementById('notice-title').value.trim(),
+                message: document.getElementById('notice-message').value.trim(),
+                noticeType: document.getElementById('notice-type').value,
+                targetRole: document.getElementById('notice-audience').value,
+                endsAt: document.getElementById('notice-ends').value || null
+            };
+            fetch('/api/admin/notices', {
+                method:'POST',
+                headers:{'Content-Type':'application/json','Authorization':`Bearer ${authToken}`},
+                body:JSON.stringify(payload)
+            }).then(async response => {
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.error || 'Notice publication failed');
+                triggerToast('Service notice published.', 'success');
+                loadNotifications();
+                document.getElementById('notice-title').value = '';
+                document.getElementById('notice-message').value = '';
+            }).catch(error => triggerToast(error.message, 'error'));
+        }
+
+        function generateBillingReport() {
+            const from = document.getElementById('report-from').value;
+            const to = document.getElementById('report-to').value;
+            fetch(`/api/admin/report?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, {
+                headers: {'Authorization':`Bearer ${authToken}`}
+            }).then(async response => {
+                if (!response.ok) throw new Error('Unable to generate report');
+                const report = await response.json();
+                const bills = report.bills || [];
+                const csvRows = [['Bill','Account','Customer','Cycle','Consumption','Amount','Status','Due Date'], ...bills.map(b => [b.bill_number,b.account_number,b.name,b.billing_month,b.consumption,b.total_amount,b.status,b.due_date])];
+                const csv = csvRows.map(row => row.map(value => `"${String(value ?? '').replace(/"/g,'""')}"`).join(',')).join('\n');
+                const blob = new Blob([csv], {type:'text/csv;charset=utf-8'});
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = `hydroflow-billing-report-${from || 'all'}-${to || 'all'}.csv`;
+                link.click();
+                URL.revokeObjectURL(url);
+                const total = bills.reduce((sum,b) => sum + Number(b.total_amount || 0),0);
+                document.getElementById('report-summary').innerHTML = `
+                    <div class="metric-card p-3"><p class="text-xs text-slate-500">Records</p><strong>${bills.length}</strong></div>
+                    <div class="metric-card p-3"><p class="text-xs text-slate-500">Total Outlay</p><strong>₱${total.toFixed(2)}</strong></div>
+                    <div class="metric-card p-3"><p class="text-xs text-slate-500">Approved</p><strong>${bills.filter(b=>b.status==='approved').length}</strong></div>
+                    <div class="metric-card p-3"><p class="text-xs text-slate-500">Rejected</p><strong>${bills.filter(b=>b.status==='rejected').length}</strong></div>`;
+            }).catch(error => triggerToast(error.message, 'error'));
         }
 
         function renderAdminVerificationQueue() {
@@ -1351,53 +1812,80 @@
         function renderAdminHistoricalLogs() {
             const container = document.getElementById('table-admin-history-logs');
             container.innerHTML = '';
-
-            const masterHistoryArchive = localMasterBillsArray.filter(b => b.status === 'Approved' || b.status === 'Rejected');
-
-            if (masterHistoryArchive.length === 0) {
-                container.innerHTML = `<tr><td colspan="9" class="p-8 text-center text-slate-400 font-medium">Vault Archive log database empty.</td></tr>`;
-                return;
-            }
-
-            masterHistoryArchive.forEach(bill => {
+            fetch('/api/admin/history', {
+                headers: { 'Authorization': `Bearer ${authToken}` }
+            }).then(async response => {
+                if (!response.ok) throw new Error('Unable to load historical records');
+                const bills = await response.json();
+                if (bills.length === 0) {
+                    container.innerHTML = `<tr><td colspan="9" class="p-8 text-center text-slate-400 font-medium">Vault Archive log database empty.</td></tr>`;
+                    return;
+                }
+                bills.forEach(bill => {
+                const mapped = {
+                    id: String(bill.id),
+                    userName: bill.name,
+                    userId: bill.account_number,
+                    cycle: bill.billing_month,
+                    consumption: Number(bill.consumption),
+                    totalAmount: Number(bill.total_amount),
+                    paymentMethod: bill.payment_method,
+                    depositorName: bill.depositor_name,
+                    accountDetails: bill.account_details,
+                    rejectionReason: bill.rejection_reason,
+                    paymentProofPhoto: bill.proof_data,
+                    proofPhoto: bill.meter_proof_data,
+                    status: mapBillStatus(bill.status)
+                };
+                const billView = mapped;
                 const tr = document.createElement('tr');
                 tr.className = "hover:bg-slate-50 transition";
-                
+
                 let auditBadgeHtml = "";
                 let detailsColumnHtml = "";
-
-                if (bill.status === "Approved") {
+                if (billView.status === "Approved") {
                     auditBadgeHtml = `<span class="px-2.5 py-0.5 text-xs font-bold rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800">Approved Ledger</span>`;
-                    detailsColumnHtml = `<div class="text-xs text-slate-500 font-mono truncate max-w-[200px]" title="${bill.accountDetails}">${bill.accountDetails || 'N/A'}</div>`;
-                } else if (bill.status === "Rejected") {
+                    detailsColumnHtml = `<div class="text-xs text-slate-500 font-mono truncate max-w-[200px]" title="${billView.accountDetails}">${billView.accountDetails || 'N/A'}</div>`;
+                } else {
                     auditBadgeHtml = `<span class="px-2.5 py-0.5 text-xs font-bold rounded-full bg-red-950 text-red-400 border border-red-800">Rejected Log</span>`;
-                    detailsColumnHtml = `
-                        <div class="text-xs bg-red-50 text-red-700 p-1.5 rounded border border-red-100 max-w-[250px]" title="${bill.rejectionReason}">
-                            <strong>Problem:</strong> ${bill.rejectionReason}
-                        </div>
-                    `;
+                    detailsColumnHtml = `<div class="text-xs bg-red-50 text-red-700 p-1.5 rounded border border-red-100 max-w-[250px]" title="${billView.rejectionReason}"><strong>Problem:</strong> ${billView.rejectionReason}</div>`;
                 }
-
-                const secondaryProofBtn = bill.paymentProofPhoto 
-                    ? `<button onclick="previewImageFrame('${bill.paymentProofPhoto}', 'Payment Proof Asset')" class="text-indigo-600 text-xs font-semibold hover:underline block">Payment Proof</button>` 
-                    : `<span class="text-slate-400 italic text-xs">No Payment Asset</span>`;
-
                 tr.innerHTML = `
-                    <td class="p-4 font-bold text-slate-900">${bill.userName}<br><span class="text-xs text-slate-400 font-mono">${bill.userId}</span></td>
-                    <td class="p-4 text-xs font-semibold">${bill.cycle}</td>
-                    <td class="p-4 font-mono text-xs">${bill.consumption} m³</td>
-                    <td class="p-4 font-mono font-bold text-slate-900">₱${bill.totalAmount.toFixed(2)}</td>
-                    <td class="p-4 text-xs font-medium text-slate-600">${bill.paymentMethod || 'Field Entry'}</td>
-                    <td class="p-4 text-xs text-slate-700">${bill.depositorName || 'N/A'}</td>
+                    <td class="p-4 font-bold text-slate-900">${billView.userName}<br><span class="text-xs text-slate-400 font-mono">${billView.userId}</span></td>
+                    <td class="p-4 text-xs font-semibold">${billView.cycle}</td>
+                    <td class="p-4 font-mono text-xs">${billView.consumption} m³</td>
+                    <td class="p-4 font-mono font-bold text-slate-900">₱${billView.totalAmount.toFixed(2)}</td>
+                    <td class="p-4 text-xs font-medium text-slate-600">${billView.paymentMethod || 'Field Entry'}</td>
+                    <td class="p-4 text-xs text-slate-700">${billView.depositorName || 'N/A'}</td>
                     <td class="p-4">${detailsColumnHtml}</td>
                     <td class="p-4 space-y-1">
-                        <button onclick="previewImageFrame('${bill.proofPhoto}', 'Meter Reading Proof Asset')" class="text-blue-600 text-xs font-semibold hover:underline block">Meter Proof</button>
-                        ${secondaryProofBtn}
+                        <button onclick="previewImageFrame('${billView.proofPhoto || ''}', 'Meter Reading Proof Asset')" class="text-blue-600 text-xs font-semibold hover:underline block">Meter Proof</button>
+                        ${billView.paymentProofPhoto ? `<button onclick="previewImageFrame('${billView.paymentProofPhoto}', 'Payment Proof Asset')" class="text-indigo-600 text-xs font-semibold hover:underline block">Payment Proof</button>` : '<span class="text-slate-400 italic text-xs">No Payment Asset</span>'}
                     </td>
                     <td class="p-4">${auditBadgeHtml}</td>
                 `;
                 container.appendChild(tr);
-            });
+                });
+            }).catch(error => triggerToast(error.message, 'error'));
+        }
+        function downloadReceipt(billId) {
+            fetch(`/api/client/receipt/${billId}`, {
+                headers: { 'Authorization': `Bearer ${authToken}` }
+            }).then(async response => {
+                const payload = await response.json();
+                if (!response.ok) throw new Error(payload.error || 'Receipt unavailable');
+                const receipt = payload.receipt;
+                const receiptWindow = window.open('', '_blank', 'width=800,height=700');
+                if (!receiptWindow) throw new Error('Allow pop-ups to open the receipt');
+                receiptWindow.document.write(`
+                    <html><head><title>HydroFlow Payment Receipt</title>
+                    <style>body{font-family:Arial,sans-serif;color:#0f172a;padding:40px} .box{max-width:680px;margin:auto;border:1px solid #cbd5e1;padding:32px;border-radius:12px}.head{border-bottom:2px solid #0f172a;padding-bottom:16px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:24px}.total{font-size:28px;font-weight:bold;color:#047857}.foot{margin-top:32px;border-top:1px solid #e2e8f0;padding-top:16px;color:#64748b;font-size:12px}@media print{button{display:none}}</style></head>
+                    <body><div class="box"><div class="head"><h1>HydroFlow Payment Receipt</h1><p>Official settlement record</p></div>
+                    <div class="grid"><div><strong>Receipt</strong><br>TX-${String(receipt.transaction_id || receipt.id).padStart(6,'0')}</div><div><strong>Bill</strong><br>${receipt.bill_number || '-'}</div><div><strong>Account</strong><br>${receipt.account_number}</div><div><strong>Customer</strong><br>${receipt.name}</div><div><strong>Billing Cycle</strong><br>${receipt.billing_month || '-'}</div><div><strong>Consumption</strong><br>${receipt.consumption} m³</div><div><strong>Payment Method</strong><br>${receipt.payment_method || '-'}</div><div><strong>Status</strong><br>APPROVED</div></div>
+                    <p class="total">₱${Number(receipt.total_amount).toFixed(2)}</p><div class="foot">Issued: ${new Date().toLocaleString()}<br>HydroFlow Water Billing System</div><button onclick="window.print()">Print Receipt</button></div></body></html>
+                `);
+                receiptWindow.document.close();
+            }).catch(error => triggerToast(error.message, 'error'));
         }
 
         function previewImageFrame(srcString, contextTitle) {

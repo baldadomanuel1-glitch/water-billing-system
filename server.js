@@ -7,14 +7,78 @@ const jwt = require('jsonwebtoken');
 const cors = require('cors');
 const multer = require('multer');
 const path = require('path');
+const helmet = require('helmet');
+const { rateLimit } = require('express-rate-limit');
+const crypto = require('crypto');
 
 const app = express();
-app.use(cors());
-app.use(express.json({ limit: '10mb' }));
+app.disable('x-powered-by');
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", "'unsafe-inline'", 'https://cdn.tailwindcss.com'],
+      scriptSrcAttr: ["'unsafe-inline'"],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      imgSrc: ["'self'", 'data:', 'blob:'],
+      connectSrc: ["'self'"],
+      fontSrc: ["'self'", 'data:'],
+      objectSrc: ["'none'"],
+      frameAncestors: ["'none'"],
+      baseUri: ["'self'", 'https://cdn.tailwindcss.com'],
+      formAction: ["'self'"]
+    }
+  },
+  crossOriginEmbedderPolicy: false
+}));
+app.use(cors({
+  origin(origin, callback) {
+    if (!origin) return callback(null, true);
+    const configuredOrigins = String(process.env.ALLOWED_ORIGINS || '')
+      .split(',')
+      .map(value => value.trim())
+      .filter(Boolean);
+    const allowedOrigins = new Set([
+      'http://localhost:5000',
+      'http://127.0.0.1:5000',
+      ...configuredOrigins
+    ]);
+    if (allowedOrigins.has(origin)) return callback(null, true);
+    return callback(new Error('Origin is not allowed'));
+  },
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+  maxAge: 600
+}));
+app.use(express.json({ limit: '2mb' }));
+app.use(express.urlencoded({ extended: false, limit: '100kb' }));
 app.use(express.static(__dirname, { index: 'index.html' }));
 app.use('/assets', express.static(path.join(__dirname, 'assets')));
 
-const JWT_SECRET = process.env.JWT_SECRET || 'change-this-development-secret';
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 300,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many requests. Please try again later.' }
+});
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many login attempts. Please try again later.' }
+});
+app.use('/api', apiLimiter);
+
+const JWT_SECRET = process.env.JWT_SECRET ||
+  (process.env.NODE_ENV === 'production'
+    ? null
+    : crypto.randomBytes(32).toString('hex'));
+if (!JWT_SECRET) throw new Error('JWT_SECRET is required in production');
+if (process.env.NODE_ENV !== 'production' && JWT_SECRET.length < 32) {
+  throw new Error('JWT_SECRET must contain at least 32 characters');
+}
 const PORT = process.env.PORT || 5000;
 const RATE_PER_M3 = 45.00;
 
@@ -31,11 +95,46 @@ const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
-    cb(null, /^image\/(jpeg|png|jpg)$/.test(file.mimetype));
+    cb(null, ['image/jpeg', 'image/png'].includes(file.mimetype));
   }
 });
 
+function cleanText(value, maxLength = 500) {
+  return String(value || '')
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .replace(/[<>]/g, '')
+    .trim()
+    .slice(0, maxLength);
+}
+
+function isValidEmail(value) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(value) && value.length <= 254;
+}
+
+function isValidPassword(value) {
+  return typeof value === 'string'
+    && value.length >= 12
+    && value.length <= 128
+    && /[a-z]/.test(value)
+    && /[A-Z]/.test(value)
+    && /\d/.test(value)
+    && /[^A-Za-z0-9]/.test(value);
+}
+
+function isValidImageDataUrl(value) {
+  if (typeof value !== 'string') return false;
+  const match = /^data:(image\/(?:jpeg|png));base64,(.+)$/i.exec(value);
+  if (!match) return false;
+  const bytes = Buffer.from(match[2], 'base64');
+  if (bytes.length < 8 || bytes.length > 5 * 1024 * 1024) return false;
+  const jpeg = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  const png = bytes.length >= 8
+    && bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
+  return jpeg || png;
+}
+
 async function initializeDatabase() {
+  await pool.query('DROP TABLE IF EXISTS payment_sessions CASCADE');
   await pool.query(`
     CREATE TABLE IF NOT EXISTS users (
       id SERIAL PRIMARY KEY,
@@ -47,12 +146,105 @@ async function initializeDatabase() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
   `);
+  await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS phone VARCHAR(30)`);
+  await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS address TEXT`);
+  await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active'`);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS tariffs (
+      id SERIAL PRIMARY KEY,
+      name VARCHAR(100) NOT NULL UNIQUE,
+      rate_per_m3 NUMERIC(10,2) NOT NULL DEFAULT 45,
+      minimum_charge NUMERIC(10,2) NOT NULL DEFAULT 0,
+      is_active BOOLEAN NOT NULL DEFAULT TRUE,
+      effective_from DATE NOT NULL DEFAULT CURRENT_DATE,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+  await pool.query(`
+    INSERT INTO tariffs (name, rate_per_m3) VALUES ('Residential', 45)
+    ON CONFLICT (name) DO NOTHING
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id SERIAL PRIMARY KEY,
+      actor_id INTEGER REFERENCES users(id),
+      action VARCHAR(100) NOT NULL,
+      entity_type VARCHAR(50),
+      entity_id VARCHAR(50),
+      details JSONB,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS service_notices (
+      id SERIAL PRIMARY KEY,
+      title VARCHAR(150) NOT NULL,
+      message TEXT NOT NULL,
+      notice_type VARCHAR(30) NOT NULL DEFAULT 'announcement',
+      starts_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      ends_at TIMESTAMPTZ,
+      is_active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_by INTEGER REFERENCES users(id),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS notifications (
+      id SERIAL PRIMARY KEY,
+      title VARCHAR(150) NOT NULL,
+      message TEXT NOT NULL,
+      notification_type VARCHAR(30) NOT NULL DEFAULT 'announcement',
+      target_role VARCHAR(20) NOT NULL DEFAULT 'all',
+      target_user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+      expires_at TIMESTAMPTZ,
+      created_by INTEGER REFERENCES users(id),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS notification_reads (
+      notification_id INTEGER NOT NULL REFERENCES notifications(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      read_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (notification_id, user_id)
+    );
+  `);
+  await pool.query(`
+    INSERT INTO notifications
+      (title, message, notification_type, target_role, expires_at, created_by, created_at)
+    SELECT sn.title, sn.message, sn.notice_type, 'all', sn.ends_at, sn.created_by, sn.created_at
+    FROM service_notices sn
+    WHERE sn.is_active = TRUE
+      AND NOT EXISTS (
+        SELECT 1
+        FROM notifications n
+        WHERE n.title = sn.title
+          AND n.message = sn.message
+          AND n.created_at = sn.created_at
+      )
+  `);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS meters (
       id SERIAL PRIMARY KEY,
       user_id INTEGER UNIQUE NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       previous_reading NUMERIC(10,2) NOT NULL DEFAULT 0,
       current_reading NUMERIC(10,2) NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS meter_readings (
+      id SERIAL PRIMARY KEY,
+      meter_id INTEGER NOT NULL REFERENCES meters(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      previous_reading NUMERIC(10,2) NOT NULL,
+      current_reading NUMERIC(10,2) NOT NULL,
+      consumption NUMERIC(10,2) NOT NULL,
+      proof_data TEXT,
+      checker_id INTEGER REFERENCES users(id),
+      billing_month VARCHAR(50),
+      due_date DATE,
+      status TEXT NOT NULL DEFAULT 'pending',
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
   `);
@@ -79,6 +271,11 @@ async function initializeDatabase() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
   `);
+  await pool.query(`ALTER TABLE bills ADD COLUMN IF NOT EXISTS amount_adjustment NUMERIC(10,2) NOT NULL DEFAULT 0`);
+  await pool.query(`ALTER TABLE bills ADD COLUMN IF NOT EXISTS adjustment_reason TEXT`);
+  await pool.query(`ALTER TABLE bills ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ`);
+  await pool.query(`ALTER TABLE bills ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMPTZ`);
+  await pool.query(`ALTER TABLE bills ADD COLUMN IF NOT EXISTS notes TEXT`);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS privacy_terms (
       id SERIAL PRIMARY KEY,
@@ -87,6 +284,22 @@ async function initializeDatabase() {
       content TEXT NOT NULL,
       is_active BOOLEAN NOT NULL DEFAULT TRUE,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS payment_transactions (
+      id SERIAL PRIMARY KEY,
+      bill_id INTEGER NOT NULL REFERENCES bills(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      amount NUMERIC(10,2) NOT NULL,
+      payment_method VARCHAR(50),
+      depositor_name VARCHAR(100),
+      account_details TEXT,
+      proof_data TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      reviewed_by INTEGER REFERENCES users(id),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      reviewed_at TIMESTAMPTZ
     );
   `);
 
@@ -99,7 +312,7 @@ async function initializeDatabase() {
   `);
 
   const adminEmail = process.env.ADMIN_EMAIL || 'admin@water.com';
-  const adminPassword = process.env.ADMIN_PASSWORD || 'admin';
+  const adminPassword = process.env.ADMIN_PASSWORD || crypto.randomBytes(24).toString('base64url');
   const existing = await pool.query('SELECT id FROM users WHERE email = $1', [adminEmail]);
   if (existing.rows.length === 0) {
     const hash = await bcrypt.hash(adminPassword, 12);
@@ -109,15 +322,42 @@ async function initializeDatabase() {
       ['ADMIN001', 'Default Administrator', adminEmail, hash]
     );
   }
+
+  const checkerEmail = process.env.CHECKER_EMAIL || 'checker@water.com';
+  const checkerPassword = process.env.CHECKER_PASSWORD || crypto.randomBytes(24).toString('base64url');
+  const checkerExisting = await pool.query('SELECT id FROM users WHERE email = $1', [checkerEmail]);
+  if (checkerExisting.rows.length === 0) {
+    const hash = await bcrypt.hash(checkerPassword, 12);
+    await pool.query(
+      `INSERT INTO users (account_number, name, email, password_hash, role)
+       VALUES ($1, $2, $3, $4, 'checker')`,
+      ['CHECKER001', 'Default Meter Checker', checkerEmail, hash]
+    );
+  }
 }
 
 function authenticateToken(req, res, next) {
   const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   if (!token) return res.status(401).json({ error: 'Access token required' });
-  jwt.verify(token, JWT_SECRET, (err, user) => {
+  jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }, async (err, user) => {
     if (err) return res.status(403).json({ error: 'Invalid or expired session token' });
-    req.user = user;
-    next();
+    try {
+      const account = await pool.query(
+        'SELECT id, role, status FROM users WHERE id = $1',
+        [user.id]
+      );
+      if (!account.rows.length || account.rows[0].status !== 'active') {
+        return res.status(403).json({ error: 'Account is inactive or suspended' });
+      }
+      req.user = {
+        id: account.rows[0].id,
+        role: account.rows[0].role,
+        name: user.name
+      };
+      next();
+    } catch (_) {
+      res.status(503).json({ error: 'Authentication service unavailable' });
+    }
   });
 }
 
@@ -127,19 +367,29 @@ function requireRole(...roles) {
     : res.status(403).json({ error: 'Access denied' });
 }
 
+async function writeAudit(actorId, action, entityType, entityId, details = {}) {
+  await pool.query(
+    'INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details) VALUES ($1,$2,$3,$4,$5)',
+    [actorId, action, entityType, String(entityId), details]
+  );
+}
+
 app.get('/api/health', (_req, res) => res.json({ ok: true, database: 'postgresql' }));
 
-app.post('/api/auth/login', async (req, res) => {
+app.post('/api/auth/login', loginLimiter, async (req, res) => {
   try {
-    const email = String(req.body.email || '').trim().toLowerCase();
+    const email = cleanText(req.body.email, 254).toLowerCase();
     const password = String(req.body.password || '');
     const result = await pool.query('SELECT * FROM users WHERE email = $1', [email]);
     if (result.rows.length === 0) return res.status(401).json({ error: 'Invalid email or password' });
     const user = result.rows[0];
+    if (user.status && user.status !== 'active') {
+      return res.status(403).json({ error: 'This account is suspended or inactive' });
+    }
     if (!(await bcrypt.compare(password, user.password_hash))) {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
-    const token = jwt.sign({ id: user.id, role: user.role, name: user.name }, JWT_SECRET, { expiresIn: '2h' });
+    const token = jwt.sign({ id: user.id, role: user.role, name: user.name }, JWT_SECRET, { expiresIn: '30m', algorithm: 'HS256' });
     res.json({ token, role: user.role, name: user.name, account_number: user.account_number });
   } catch (err) {
     res.status(500).json({ error: 'Login failed' });
@@ -148,11 +398,16 @@ app.post('/api/auth/login', async (req, res) => {
 
 app.post('/api/auth/register', async (req, res) => {
   try {
-    const name = String(req.body.name || '').trim();
-    const email = String(req.body.email || '').trim().toLowerCase();
+    const name = cleanText(req.body.name, 100);
+    const email = cleanText(req.body.email, 254).toLowerCase();
     const password = String(req.body.password || '');
-    if (!name || !email || password.length < 8) {
-      return res.status(400).json({ error: 'Name, valid email, and a password of at least 8 characters are required' });
+    const phone = cleanText(req.body.phone, 30);
+    const address = cleanText(req.body.address, 300);
+    if (!name || !isValidEmail(email)) {
+      return res.status(400).json({ error: 'A valid name and email are required' });
+    }
+    if (!isValidPassword(password)) {
+      return res.status(400).json({ error: 'Password must be 12-128 characters and include uppercase, lowercase, number, and symbol' });
     }
     const existing = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
     if (existing.rows.length) return res.status(409).json({ error: 'This email is already registered' });
@@ -160,16 +415,16 @@ app.post('/api/auth/register', async (req, res) => {
     const accountNumber = `HF-${Math.floor(100000 + Math.random() * 900000)}`;
     const passwordHash = await bcrypt.hash(password, 12);
     const result = await pool.query(
-      `INSERT INTO users (account_number, name, email, password_hash, role)
-       VALUES ($1, $2, $3, $4, 'client') RETURNING id, account_number, name, role`,
-      [accountNumber, name, email, passwordHash]
+      `INSERT INTO users (account_number, name, email, password_hash, role, phone, address)
+       VALUES ($1, $2, $3, $4, 'client', $5, $6) RETURNING id, account_number, name, role`,
+      [accountNumber, name, email, passwordHash, phone, address]
     );
     const user = result.rows[0];
     await pool.query(
       'INSERT INTO meters (user_id, previous_reading, current_reading) VALUES ($1, 0, 0)',
       [user.id]
     );
-    const token = jwt.sign({ id: user.id, role: user.role, name: user.name }, JWT_SECRET, { expiresIn: '2h' });
+    const token = jwt.sign({ id: user.id, role: user.role, name: user.name }, JWT_SECRET, { expiresIn: '30m', algorithm: 'HS256' });
     res.status(201).json({ token, role: user.role, name: user.name, account_number: user.account_number });
   } catch (err) {
     res.status(500).json({ error: 'Registration failed' });
@@ -178,7 +433,7 @@ app.post('/api/auth/register', async (req, res) => {
 
 app.get('/api/profile', authenticateToken, async (req, res) => {
   const result = await pool.query(
-    'SELECT id, account_number, name, email, role, created_at FROM users WHERE id = $1',
+    'SELECT id, account_number, name, email, phone, address, role, status, created_at FROM users WHERE id = $1',
     [req.user.id]
   );
   if (!result.rows.length) return res.status(404).json({ error: 'Profile not found' });
@@ -186,23 +441,27 @@ app.get('/api/profile', authenticateToken, async (req, res) => {
 });
 
 app.put('/api/profile', authenticateToken, async (req, res) => {
-  const name = String(req.body.name || '').trim();
-  const email = String(req.body.email || '').trim().toLowerCase();
+  const name = cleanText(req.body.name, 100);
+  const email = cleanText(req.body.email, 254).toLowerCase();
   const password = String(req.body.password || '');
-  if (!name || !email) return res.status(400).json({ error: 'Name and email are required' });
-  if (password && password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
+  const phone = cleanText(req.body.phone, 30);
+  const address = cleanText(req.body.address, 300);
+  if (!name || !isValidEmail(email)) return res.status(400).json({ error: 'A valid name and email are required' });
+  if (password && !isValidPassword(password)) {
+    return res.status(400).json({ error: 'Password must be 12-128 characters and include uppercase, lowercase, number, and symbol' });
+  }
 
   let result;
   if (password) {
     const hash = await bcrypt.hash(password, 12);
     result = await pool.query(
-      'UPDATE users SET name = $1, email = $2, password_hash = $3 WHERE id = $4 RETURNING id, account_number, name, email, role',
-      [name, email, hash, req.user.id]
+      'UPDATE users SET name = $1, email = $2, password_hash = $3, phone = $4, address = $5 WHERE id = $6 RETURNING id, account_number, name, email, phone, address, role, status',
+      [name, email, hash, phone, address, req.user.id]
     );
   } else {
     result = await pool.query(
-      'UPDATE users SET name = $1, email = $2 WHERE id = $3 RETURNING id, account_number, name, email, role',
-      [name, email, req.user.id]
+      'UPDATE users SET name = $1, email = $2, phone = $3, address = $4 WHERE id = $5 RETURNING id, account_number, name, email, phone, address, role, status',
+      [name, email, phone, address, req.user.id]
     );
   }
   if (!result.rows.length) return res.status(404).json({ error: 'Profile not found' });
@@ -210,10 +469,15 @@ app.put('/api/profile', authenticateToken, async (req, res) => {
 });
 
 app.get('/api/privacy-terms', async (_req, res) => {
-  const result = await pool.query(
-    'SELECT section_key, title, content, updated_at FROM privacy_terms WHERE is_active = TRUE ORDER BY id'
-  );
-  res.json({ terms: result.rows });
+  try {
+    const result = await pool.query(
+      'SELECT section_key, title, content, updated_at FROM privacy_terms WHERE is_active = TRUE ORDER BY id'
+    );
+    res.set('Cache-Control', 'no-store');
+    res.json({ terms: result.rows });
+  } catch (err) {
+    res.status(500).json({ error: 'Privacy terms are unavailable' });
+  }
 });
 
 app.get('/api/client/dashboard', authenticateToken, requireRole('client'), async (req, res) => {
@@ -227,33 +491,82 @@ app.get('/api/client/dashboard', authenticateToken, requireRole('client'), async
 
 app.post('/api/client/pay/:billId', authenticateToken, requireRole('client'), upload.single('proof'), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'Payment proof image is required' });
+  const jpeg = req.file.buffer.length >= 3
+    && req.file.buffer[0] === 0xff && req.file.buffer[1] === 0xd8 && req.file.buffer[2] === 0xff;
+  const png = req.file.buffer.length >= 8
+    && req.file.buffer.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
+  if (!jpeg && !png) return res.status(400).json({ error: 'Uploaded file is not a valid JPEG or PNG image' });
   const proofData = `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`;
-  const result = await pool.query(
-    `UPDATE bills SET status = 'pending_verification', proof_data = $1,
-     depositor_name = $2, payment_method = $3, account_details = $4, rejection_reason = NULL
-     WHERE id = $5 AND user_id = $6 AND status = 'unpaid'
-     RETURNING id`,
-    [proofData, req.body.depositorName || req.user.name, req.body.paymentMethod || '', req.body.accountDetails || '', req.params.billId, req.user.id]
-  );
-  if (!result.rows.length) return res.status(404).json({ error: 'Unpaid bill not found' });
-  res.json({ success: true });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const bill = await client.query(
+      'SELECT id, total_amount FROM bills WHERE id = $1 AND user_id = $2 AND status IN ($3, $4) FOR UPDATE',
+      [req.params.billId, req.user.id, 'unpaid', 'pending_payment']
+    );
+    if (!bill.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Payable bill not found' });
+    }
+    const depositorName = cleanText(req.body.depositorName || req.user.name, 100);
+    const paymentMethod = cleanText(req.body.paymentMethod, 50);
+    const accountDetails = cleanText(req.body.accountDetails, 300);
+    await client.query(
+      `UPDATE bills SET status = 'pending_verification', proof_data = $1,
+       depositor_name = $2, payment_method = $3, account_details = $4, rejection_reason = NULL
+       WHERE id = $5`,
+      [proofData, depositorName, paymentMethod, accountDetails, req.params.billId]
+    );
+    await client.query(
+      `INSERT INTO payment_transactions
+       (bill_id, user_id, amount, payment_method, depositor_name, account_details, proof_data, status)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,'pending')`,
+      [req.params.billId, req.user.id, bill.rows[0].total_amount, paymentMethod, depositorName, accountDetails, proofData]
+    );
+    await client.query('COMMIT');
+    res.json({ success: true });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    res.status(500).json({ error: 'Payment submission failed' });
+  } finally {
+    client.release();
+  }
+});
+
+app.get('/api/client/receipt/:billId', authenticateToken, requireRole('client'), async (req, res) => {
+  const result = await pool.query(`
+    SELECT b.*, u.name, u.account_number,
+           pt.id AS transaction_id, pt.created_at AS payment_submitted_at
+    FROM bills b
+    JOIN users u ON u.id = b.user_id
+    LEFT JOIN payment_transactions pt ON pt.bill_id = b.id
+    WHERE b.id = $1 AND b.user_id = $2 AND b.status = 'approved'
+    ORDER BY pt.id DESC
+    LIMIT 1
+  `, [req.params.billId, req.user.id]);
+  if (!result.rows.length) return res.status(404).json({ error: 'Approved receipt not found' });
+  res.json({ receipt: result.rows[0] });
 });
 
 app.get('/api/admin/metrics', authenticateToken, requireRole('admin'), async (_req, res) => {
   const revenue = await pool.query("SELECT COALESCE(SUM(total_amount),0) AS total FROM bills WHERE status = 'approved'");
   const unpaid = await pool.query("SELECT COUNT(*) AS count FROM bills WHERE status IN ('unpaid','pending_payment','pending_verification','pending_admin_approval')");
   const users = await pool.query("SELECT COUNT(*) AS count FROM users WHERE role = 'client'");
+  const overdue = await pool.query("SELECT COUNT(*) AS count FROM bills WHERE due_date < CURRENT_DATE AND status IN ('unpaid','pending_payment','pending_verification','pending_admin_approval')");
+  const pendingTransactions = await pool.query("SELECT COUNT(*) AS count FROM payment_transactions WHERE status = 'pending'");
   res.json({
     totalRevenue: Number(revenue.rows[0].total),
     unpaidBillsCount: Number(unpaid.rows[0].count),
     totalActiveClients: Number(users.rows[0].count),
+    overdueBillsCount: Number(overdue.rows[0].count),
+    pendingTransactionsCount: Number(pendingTransactions.rows[0].count),
     rateStructure: RATE_PER_M3
   });
 });
 
 app.get('/api/admin/clients', authenticateToken, requireRole('admin', 'checker'), async (_req, res) => {
   const result = await pool.query(`
-    SELECT u.id, u.account_number, u.name, u.email, u.role,
+    SELECT u.id, u.account_number, u.name, u.email, u.phone, u.address, u.role, u.status,
            m.previous_reading, m.current_reading
     FROM users u LEFT JOIN meters m ON u.id = m.user_id
     WHERE u.role = 'client' ORDER BY u.name
@@ -261,27 +574,189 @@ app.get('/api/admin/clients', authenticateToken, requireRole('admin', 'checker')
   res.json(result.rows);
 });
 
-app.post('/api/admin/bill', authenticateToken, requireRole('admin', 'checker'), async (req, res) => {
-  const { userId, currentReading, billingMonth, dueDate } = req.body;
-  const meterResult = await pool.query('SELECT current_reading FROM meters WHERE user_id = $1', [userId]);
-  if (!meterResult.rows.length) return res.status(404).json({ error: 'Client meter not found' });
-  const previous = Number(meterResult.rows[0].current_reading);
-  const current = Number(currentReading);
-  if (!Number.isFinite(current) || current < previous) return res.status(400).json({ error: 'Reading cannot be lower than the current meter index' });
-  const consumption = current - previous;
-  const amount = consumption * RATE_PER_M3;
-  await pool.query(
-    'UPDATE meters SET previous_reading = $1, current_reading = $2 WHERE user_id = $3',
-    [previous, current, userId]
-  );
-  const billNumber = `BILL-${Date.now()}`;
+app.post('/api/admin/accounts', authenticateToken, requireRole('admin'), async (req, res) => {
+  try {
+    const name = cleanText(req.body.name, 100);
+    const email = cleanText(req.body.email, 254).toLowerCase();
+    const role = ['client', 'checker'].includes(req.body.role) ? req.body.role : 'client';
+    const password = String(req.body.password || 'Welcome123!');
+    const phone = cleanText(req.body.phone, 30);
+    const address = cleanText(req.body.address, 300);
+    if (!name || !isValidEmail(email)) return res.status(400).json({ error: 'A valid name and email are required' });
+    if (!isValidPassword(password)) {
+      return res.status(400).json({ error: 'Temporary password must meet password complexity requirements' });
+    }
+    const existing = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
+    if (existing.rows.length) return res.status(409).json({ error: 'Email is already registered' });
+    const accountNumber = role === 'checker'
+      ? `CHECK-${Date.now().toString().slice(-6)}`
+      : `HF-${Math.floor(100000 + Math.random() * 900000)}`;
+    const hash = await bcrypt.hash(password, 12);
+    const result = await pool.query(
+      `INSERT INTO users (account_number,name,email,password_hash,role,phone,address,status)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,'active') RETURNING id,account_number,name,email,role,phone,address,status`,
+      [accountNumber, name, email, hash, role, phone, address]
+    );
+    if (role === 'client') {
+      await pool.query(
+        'INSERT INTO meters (user_id,previous_reading,current_reading) VALUES ($1,0,0)',
+        [result.rows[0].id]
+      );
+    }
+    await writeAudit(req.user.id, 'account_created', 'user', result.rows[0].id, { email, role });
+    res.status(201).json({ success: true, account: result.rows[0] });
+  } catch (error) {
+    res.status(500).json({ error: 'Account creation failed' });
+  }
+});
+
+app.patch('/api/admin/accounts/:userId/status', authenticateToken, requireRole('admin'), async (req, res) => {
+  const status = ['active', 'suspended', 'inactive'].includes(req.body.status) ? req.body.status : null;
+  if (!status) return res.status(400).json({ error: 'Invalid account status' });
   const result = await pool.query(
-    `INSERT INTO bills
-      (bill_number,user_id,billing_month,previous_reading,current_reading,consumption,total_amount,status,due_date,checker_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,'pending_admin_approval',$8,$9) RETURNING *`,
-    [billNumber, userId, billingMonth, previous, current, consumption, amount, dueDate, req.user.id]
+    'UPDATE users SET status = $1 WHERE id = $2 AND role = $3 RETURNING id,account_number,name,email,status',
+    [status, req.params.userId, 'client']
   );
-  res.status(201).json({ success: true, bill: result.rows[0] });
+  if (!result.rows.length) return res.status(404).json({ error: 'Client account not found' });
+  await writeAudit(req.user.id, 'account_status_changed', 'user', req.params.userId, { status });
+  res.json({ success: true, account: result.rows[0] });
+});
+
+app.get('/api/admin/transactions', authenticateToken, requireRole('admin'), async (_req, res) => {
+  const result = await pool.query(`
+    SELECT pt.*, b.bill_number, b.billing_month, u.name, u.account_number,
+           reviewer.name AS reviewed_by_name
+    FROM payment_transactions pt
+    JOIN bills b ON b.id = pt.bill_id
+    JOIN users u ON u.id = pt.user_id
+    LEFT JOIN users reviewer ON reviewer.id = pt.reviewed_by
+    ORDER BY pt.created_at DESC
+  `);
+  res.json(result.rows);
+});
+
+app.patch('/api/admin/bills/:billId', authenticateToken, requireRole('admin'), async (req, res) => {
+  const adjustment = Number(req.body.amountAdjustment || 0);
+  const reason = cleanText(req.body.reason, 500);
+  if (!Number.isFinite(adjustment) || adjustment < -1000000 || adjustment > 1000000) {
+    return res.status(400).json({ error: 'Invalid bill adjustment amount' });
+  }
+  if (!reason) return res.status(400).json({ error: 'Adjustment reason is required' });
+  const result = await pool.query(
+    `UPDATE bills
+     SET amount_adjustment = $1,
+         adjustment_reason = $2,
+         total_amount = GREATEST(0, total_amount - amount_adjustment + $1)
+     WHERE id = $3 AND status IN ('unpaid','pending_payment','pending_admin_approval')
+     RETURNING *`,
+    [adjustment, reason, req.params.billId]
+  );
+  if (!result.rows.length) return res.status(404).json({ error: 'Adjustable bill not found' });
+  await writeAudit(req.user.id, 'bill_adjusted', 'bill', req.params.billId, { adjustment, reason });
+  res.json({ success: true, bill: result.rows[0] });
+});
+
+app.post('/api/admin/bills/:billId/cancel', authenticateToken, requireRole('admin'), async (req, res) => {
+  const reason = cleanText(req.body.reason, 500);
+  if (!reason) return res.status(400).json({ error: 'Cancellation reason is required' });
+  const result = await pool.query(
+    `UPDATE bills SET status = 'cancelled', cancelled_at = NOW(), notes = $1
+     WHERE id = $2 AND status NOT IN ('approved','cancelled') RETURNING *`,
+    [reason, req.params.billId]
+  );
+  if (!result.rows.length) return res.status(404).json({ error: 'Bill cannot be cancelled' });
+  await writeAudit(req.user.id, 'bill_cancelled', 'bill', req.params.billId, { reason });
+  res.json({ success: true, bill: result.rows[0] });
+});
+
+app.post('/api/admin/bill', authenticateToken, requireRole('admin', 'checker'), async (req, res) => {
+  const { userId, currentReading, meterProofData } = req.body;
+  const billingMonth = cleanText(req.body.billingMonth, 50);
+  const dueDate = cleanText(req.body.dueDate, 10);
+  if (meterProofData && !isValidImageDataUrl(meterProofData)) {
+    return res.status(400).json({ error: 'Meter proof must be a valid JPEG or PNG image' });
+  }
+  const current = Number(currentReading);
+  if (!Number.isFinite(current) || current < 0) {
+    return res.status(400).json({ error: 'Invalid meter reading' });
+  }
+  if (!billingMonth || !dueDate) {
+    return res.status(400).json({ error: 'Billing month and due date are required' });
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || Number.isNaN(Date.parse(dueDate))) {
+    return res.status(400).json({ error: 'Invalid due date' });
+  }
+  if (!Number.isInteger(Number(userId))) {
+    return res.status(400).json({ error: 'Invalid client account' });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const meterResult = await client.query(
+      'SELECT id, current_reading FROM meters WHERE user_id = $1 FOR UPDATE',
+      [userId]
+    );
+    if (!meterResult.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Client meter not found' });
+    }
+    const meter = meterResult.rows[0];
+    const previous = Number(meter.current_reading);
+    if (current < previous) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Reading cannot be lower than the current meter index' });
+    }
+    const duplicate = await client.query(
+      'SELECT id FROM meter_readings WHERE user_id=$1 AND billing_month=$2 LIMIT 1',
+      [userId, billingMonth]
+    );
+    if (duplicate.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'A reading already exists for this billing cycle' });
+    }
+    const consumption = current - previous;
+    const tariff = await client.query(
+      'SELECT rate_per_m3, minimum_charge FROM tariffs WHERE is_active=TRUE ORDER BY effective_from DESC LIMIT 1'
+    );
+    const rate = Number(tariff.rows[0]?.rate_per_m3 ?? RATE_PER_M3);
+    const minimum = Number(tariff.rows[0]?.minimum_charge ?? 0);
+    const amount = Math.max(minimum, consumption * rate);
+    await client.query(
+      'UPDATE meters SET previous_reading=$1,current_reading=$2 WHERE user_id=$3',
+      [previous, current, userId]
+    );
+    await client.query(
+      `INSERT INTO meter_readings
+       (meter_id,user_id,previous_reading,current_reading,consumption,proof_data,checker_id,billing_month,due_date,status)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'approved')`,
+      [meter.id, userId, previous, current, consumption, meterProofData || null, req.user.id, billingMonth, dueDate]
+    );
+    const billNumber = `BILL-${Date.now()}`;
+    const result = await client.query(
+      `INSERT INTO bills
+       (bill_number,user_id,billing_month,previous_reading,current_reading,consumption,total_amount,status,due_date,checker_id,meter_proof_data)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,'pending_admin_approval',$8,$9,$10) RETURNING *`,
+      [billNumber, userId, billingMonth, previous, current, consumption, amount, dueDate, req.user.id, meterProofData || null]
+    );
+    await client.query('COMMIT');
+    await writeAudit(req.user.id, 'meter_reading_posted', 'bill', result.rows[0].id, { userId, previous, current, consumption, amount });
+    res.status(201).json({ success: true, bill: result.rows[0] });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    res.status(500).json({ error: 'Meter reading submission failed' });
+  } finally {
+    client.release();
+  }
+});
+
+app.get('/api/checker/history', authenticateToken, requireRole('checker'), async (req, res) => {
+  const result = await pool.query(`
+    SELECT b.*, u.name, u.account_number
+    FROM bills b JOIN users u ON u.id = b.user_id
+    WHERE b.checker_id = $1
+    ORDER BY b.created_at DESC
+  `, [req.user.id]);
+  res.json(result.rows);
 });
 
 app.get('/api/admin/pending-payments', authenticateToken, requireRole('admin'), async (_req, res) => {
@@ -295,29 +770,61 @@ app.get('/api/admin/pending-payments', authenticateToken, requireRole('admin'), 
 });
 
 app.post('/api/admin/verify-payment/:billId', authenticateToken, requireRole('admin'), async (req, res) => {
-  const bill = await pool.query('SELECT status FROM bills WHERE id = $1', [req.params.billId]);
-  if (!bill.rows.length) return res.status(404).json({ error: 'Bill not found' });
   const status = req.body.status;
-  const reason = String(req.body.reason || 'Unspecified system validation failure');
-  let result;
-  if (status === 'approved') {
-    const current = bill.rows[0].status;
-    const nextStatus = current === 'pending_admin_approval' ? 'pending_payment'
-      : current === 'pending_verification' ? 'approved' : current;
-    result = await pool.query(
-      'UPDATE bills SET status = $1, rejection_reason = NULL WHERE id = $2 RETURNING id',
-      [nextStatus, req.params.billId]
-    );
-  } else if (status === 'rejected') {
-    result = await pool.query(
-      'UPDATE bills SET status = $1, rejection_reason = $2 WHERE id = $3 RETURNING id',
-      ['rejected', reason, req.params.billId]
-    );
-  } else {
+  const reason = cleanText(req.body.reason || 'Unspecified system validation failure', 500);
+  if (status !== 'approved' && status !== 'rejected') {
     return res.status(400).json({ error: 'Status must be approved or rejected' });
   }
-  if (!result.rows.length) return res.status(404).json({ error: 'Bill not found' });
-  res.json({ success: true });
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const bill = await client.query('SELECT status FROM bills WHERE id = $1 FOR UPDATE', [req.params.billId]);
+    if (!bill.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Bill not found' });
+    }
+
+    const current = bill.rows[0].status;
+    let nextStatus;
+    if (status === 'approved') {
+      nextStatus = current === 'pending_admin_approval' ? 'pending_payment'
+        : current === 'pending_verification' ? 'approved' : current;
+      await client.query(
+        'UPDATE bills SET status = $1, rejection_reason = NULL WHERE id = $2',
+        [nextStatus, req.params.billId]
+      );
+      if (current === 'pending_verification') {
+        await client.query(
+          'UPDATE bills SET paid_at = NOW() WHERE id = $1',
+          [req.params.billId]
+        );
+        await client.query(
+          `UPDATE payment_transactions SET status = 'approved', reviewed_by = $1, reviewed_at = NOW()
+           WHERE bill_id = $2 AND status = 'pending'`,
+          [req.user.id, req.params.billId]
+        );
+      }
+    } else {
+      nextStatus = 'rejected';
+      await client.query(
+        'UPDATE bills SET status = $1, rejection_reason = $2 WHERE id = $3',
+        [nextStatus, reason, req.params.billId]
+      );
+      await client.query(
+        `UPDATE payment_transactions SET status = 'rejected', reviewed_by = $1, reviewed_at = NOW()
+         WHERE bill_id = $2 AND status = 'pending'`,
+        [req.user.id, req.params.billId]
+      );
+    }
+    await client.query('COMMIT');
+    res.json({ success: true, status: nextStatus });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    res.status(500).json({ error: 'Verification failed' });
+  } finally {
+    client.release();
+  }
 });
 
 app.get('/api/admin/history', authenticateToken, requireRole('admin'), async (_req, res) => {
@@ -327,6 +834,146 @@ app.get('/api/admin/history', authenticateToken, requireRole('admin'), async (_r
     WHERE b.status IN ('approved','rejected') ORDER BY b.created_at DESC
   `);
   res.json(result.rows);
+});
+
+app.get('/api/admin/report', authenticateToken, requireRole('admin'), async (req, res) => {
+  const from = String(req.query.from || '').trim();
+  const to = String(req.query.to || '').trim();
+  const conditions = [];
+  const params = [];
+  if (from) { params.push(from); conditions.push(`b.created_at >= $${params.length}::date`); }
+  if (to) { params.push(to); conditions.push(`b.created_at < ($${params.length}::date + INTERVAL '1 day')`); }
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  const result = await pool.query(`
+    SELECT b.*, u.name, u.account_number
+    FROM bills b JOIN users u ON u.id = b.user_id
+    ${where}
+    ORDER BY b.created_at DESC
+  `, params);
+  res.json({ bills: result.rows });
+});
+
+app.get('/api/admin/tariffs', authenticateToken, requireRole('admin'), async (_req, res) => {
+  const result = await pool.query('SELECT * FROM tariffs ORDER BY is_active DESC,name');
+  res.json(result.rows);
+});
+
+app.put('/api/admin/tariffs/:tariffId', authenticateToken, requireRole('admin'), async (req, res) => {
+  const rate = Number(req.body.ratePerM3);
+  const minimum = Number(req.body.minimumCharge || 0);
+  if (!Number.isFinite(rate) || rate < 0 || !Number.isFinite(minimum) || minimum < 0) {
+    return res.status(400).json({ error: 'Invalid tariff values' });
+  }
+  const result = await pool.query(
+    `UPDATE tariffs SET rate_per_m3=$1,minimum_charge=$2,updated_at=NOW()
+     WHERE id=$3 RETURNING *`,
+    [rate, minimum, req.params.tariffId]
+  );
+  if (!result.rows.length) return res.status(404).json({ error: 'Tariff not found' });
+  await writeAudit(req.user.id, 'tariff_updated', 'tariff', req.params.tariffId, { rate, minimum });
+  res.json({ success: true, tariff: result.rows[0] });
+});
+
+app.get('/api/notifications', authenticateToken, async (req, res) => {
+  const result = await pool.query(`
+    SELECT n.*,
+           CASE WHEN nr.notification_id IS NULL THEN FALSE ELSE TRUE END AS is_read
+    FROM notifications n
+    LEFT JOIN notification_reads nr
+      ON nr.notification_id = n.id AND nr.user_id = $1
+    WHERE (n.target_role = 'all' OR n.target_role = $2)
+      AND (n.target_user_id IS NULL OR n.target_user_id = $1)
+      AND (n.expires_at IS NULL OR n.expires_at >= NOW())
+    ORDER BY n.created_at DESC
+    LIMIT 100
+  `, [req.user.id, req.user.role]);
+  const unreadCount = result.rows.filter(row => !row.is_read).length;
+  res.json({ notifications: result.rows, unreadCount });
+});
+
+app.patch('/api/notifications/:notificationId/read', authenticateToken, async (req, res) => {
+  await pool.query(`
+    INSERT INTO notification_reads (notification_id, user_id)
+    SELECT n.id, $1
+    FROM notifications n
+    WHERE n.id = $2
+      AND (n.target_role = 'all' OR n.target_role = $3)
+      AND (n.target_user_id IS NULL OR n.target_user_id = $1)
+    ON CONFLICT (notification_id, user_id) DO UPDATE SET read_at = NOW()
+  `, [req.user.id, req.params.notificationId, req.user.role]);
+  res.json({ success: true });
+});
+
+app.patch('/api/notifications/read-all', authenticateToken, async (req, res) => {
+  await pool.query(`
+    INSERT INTO notification_reads (notification_id, user_id)
+    SELECT n.id, $1
+    FROM notifications n
+    WHERE (n.target_role = 'all' OR n.target_role = $2)
+      AND (n.target_user_id IS NULL OR n.target_user_id = $1)
+    ON CONFLICT (notification_id, user_id) DO UPDATE SET read_at = NOW()
+  `, [req.user.id, req.user.role]);
+  res.json({ success: true });
+});
+
+app.get('/api/notices', authenticateToken, async (_req, res) => {
+  const result = await pool.query(`
+    SELECT * FROM service_notices
+    WHERE is_active=TRUE
+      AND starts_at <= NOW()
+      AND (ends_at IS NULL OR ends_at >= NOW())
+    ORDER BY created_at DESC
+  `);
+  res.json(result.rows);
+});
+
+app.post('/api/admin/notices', authenticateToken, requireRole('admin'), async (req, res) => {
+  const title = cleanText(req.body.title, 150);
+  const message = cleanText(req.body.message, 2000);
+  const noticeType = ['announcement', 'maintenance', 'advisory'].includes(req.body.noticeType)
+    ? req.body.noticeType : 'announcement';
+  const targetRole = ['all', 'client', 'checker'].includes(req.body.targetRole)
+    ? req.body.targetRole : 'all';
+  const endsAt = req.body.endsAt ? String(req.body.endsAt) : null;
+  if (!title || !message) return res.status(400).json({ error: 'Title and message are required' });
+  const result = await pool.query(
+    `INSERT INTO service_notices (title,message,notice_type,ends_at,created_by)
+     VALUES ($1,$2,$3,$4,$5) RETURNING *`,
+    [title, message, noticeType, endsAt, req.user.id]
+  );
+  await pool.query(
+    `INSERT INTO notifications
+     (title,message,notification_type,target_role,expires_at,created_by)
+     VALUES ($1,$2,$3,$4,$5,$6)`,
+    [title, message, noticeType, targetRole, endsAt, req.user.id]
+  );
+  await writeAudit(req.user.id, 'notice_created', 'notice', result.rows[0].id, { title, noticeType });
+  res.status(201).json({ success: true, notice: result.rows[0] });
+});
+
+app.get('/api/admin/audit-log', authenticateToken, requireRole('admin'), async (_req, res) => {
+  const result = await pool.query(`
+    SELECT al.*, u.name AS actor_name
+    FROM audit_logs al LEFT JOIN users u ON u.id=al.actor_id
+    ORDER BY al.created_at DESC LIMIT 500
+  `);
+  res.json(result.rows);
+});
+
+app.use((err, _req, res, _next) => {
+  if (err && err.code === 'LIMIT_FILE_SIZE') {
+    return res.status(413).json({ error: 'Uploaded file exceeds the 5 MB limit' });
+  }
+  if (err && err.message === 'Origin is not allowed') {
+    return res.status(403).json({ error: 'Request origin is not allowed' });
+  }
+  if (err && err.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Request payload is too large' });
+  }
+  if (err) {
+    console.error('Unhandled request error:', err.message);
+  }
+  res.status(500).json({ error: 'Request could not be processed' });
 });
 
 initializeDatabase()
