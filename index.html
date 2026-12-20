@@ -829,6 +829,39 @@
             }
         }
 
+        const nativeFetch = window.fetch.bind(window);
+        window.fetch = async (input, options = {}) => {
+            const isPrivilegedRole = authToken
+                && currentUserSessionObj
+                && ['admin', 'checker'].includes(currentUserSessionObj.role);
+            if (!isPrivilegedRole) return nativeFetch(input, options);
+
+            const controller = new AbortController();
+            if (options.signal) {
+                options.signal.addEventListener('abort', () => controller.abort(), { once: true });
+            }
+            const requestOptions = { ...options, signal: controller.signal };
+            const method = String(requestOptions.method || 'GET').toUpperCase();
+            const message = method === 'GET'
+                ? 'Loading data...'
+                : 'Processing transaction...';
+
+            setTransactionLoading(true, message);
+            let timeoutId;
+            try {
+                timeoutId = setTimeout(() => controller.abort(), 45000);
+                return await nativeFetch(input, requestOptions);
+            } catch (error) {
+                if (error && error.name === 'AbortError') {
+                    triggerToast('The network is taking too long. Please try again.', 'error');
+                }
+                throw error;
+            } finally {
+                clearTimeout(timeoutId);
+                setTransactionLoading(false);
+            }
+        };
+
         const MOCK_QRS = {
             gcash: "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='150' height='150' viewBox='0 0 4 4'><rect width='4' height='4' fill='white'/><rect x='0' y='0' width='2' height='2' fill='%230052cc'/><rect x='2' y='2' width='2' height='2' fill='%230052cc'/><rect x='0' y='3' width='1' height='1' fill='%230052cc'/><rect x='3' y='0' width='1' height='1' fill='%230052cc'/><circle cx='2' cy='2' r='0.4' fill='blue'/></svg>",
             bank: "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='150' height='150' viewBox='0 0 4 4'><rect width='4' height='4' fill='white'/><rect x='0' y='0' width='2' height='2' fill='%230f172a'/><rect x='2' y='0' width='2' height='2' fill='%230f172a'/><rect x='0' y='2' width='2' height='2' fill='%230f172a'/><rect x='2' y='3' width='1' height='1' fill='%230f172a'/><circle cx='2' cy='2' r='0.4' fill='emerald'/></svg>"
@@ -963,6 +996,7 @@
             }
 
             authToken = saved.token;
+            currentUserSessionObj = saved.user;
             try {
                 const response = await fetch('/api/profile', {
                     headers: { 'Authorization': `Bearer ${authToken}` },
