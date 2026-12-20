@@ -827,13 +827,27 @@
                     });
                 }
             }
+
+            async function withMinimumLoading(activeOperation, message, minimumDelay = 450, formOrButton = null) {
+                setTransactionLoading(true, message, formOrButton);
+                const startedAt = Date.now();
+                try {
+                    return await activeOperation();
+                } finally {
+                    const elapsed = Date.now() - startedAt;
+                    if (elapsed < minimumDelay) {
+                        await new Promise(resolve => setTimeout(resolve, minimumDelay - elapsed));
+                    }
+                    setTransactionLoading(false, 'Processing...', formOrButton);
+                }
+            }
         }
 
         const nativeFetch = window.fetch.bind(window);
         window.fetch = async (input, options = {}) => {
             const isPrivilegedRole = authToken
                 && currentUserSessionObj
-                && ['admin', 'checker'].includes(currentUserSessionObj.role);
+                && ['admin', 'checker', 'client'].includes(currentUserSessionObj.role);
             if (!isPrivilegedRole) return nativeFetch(input, options);
 
             const controller = new AbortController();
@@ -997,35 +1011,43 @@
 
             authToken = saved.token;
             currentUserSessionObj = saved.user;
-            try {
-                const response = await fetch('/api/profile', {
-                    headers: { 'Authorization': `Bearer ${authToken}` },
-                    cache: 'no-store'
-                });
-                if (!response.ok) throw new Error('Session expired');
-                const payload = await response.json();
-                currentUserSessionObj = {
-                    ...saved.user,
-                    id: payload.user.account_number,
-                    name: payload.user.name,
-                    email: payload.user.email,
-                    role: payload.user.role
-                };
-                saveSession();
-                evaluateSessionAccessControls(
-                    sessionStorage.getItem(ACTIVE_VIEW_STORAGE_KEY) || null
-                );
-            } catch (_) {
-                clearSession();
-                authToken = null;
-                currentUserSessionObj = null;
-                switchView('login');
-                triggerToast('Your session expired. Please log in again.', 'info');
-            }
+            await withMinimumLoading(async () => {
+                try {
+                    const response = await fetch('/api/profile', {
+                        headers: { 'Authorization': `Bearer ${authToken}` },
+                        cache: 'no-store'
+                    });
+                    if (!response.ok) throw new Error('Session expired');
+                    const payload = await response.json();
+                    currentUserSessionObj = {
+                        ...saved.user,
+                        id: payload.user.account_number,
+                        name: payload.user.name,
+                        email: payload.user.email,
+                        role: payload.user.role
+                    };
+                    saveSession();
+                    evaluateSessionAccessControls(
+                        sessionStorage.getItem(ACTIVE_VIEW_STORAGE_KEY) || null
+                    );
+                } catch (_) {
+                    clearSession();
+                    authToken = null;
+                    currentUserSessionObj = null;
+                    switchView('login');
+                    triggerToast('Your session expired. Please log in again.', 'info');
+                }
+            }, 'Restoring dashboard...', 650);
         }
 
         function switchView(targetViewId) {
             if (window.innerWidth < 768) closeMobileSidebar();
+            if (currentUserSessionObj
+                && !['login', 'register'].includes(targetViewId)
+                && targetViewId !== sessionStorage.getItem(ACTIVE_VIEW_STORAGE_KEY)) {
+                setTransactionLoading(true, 'Loading dashboard...');
+                setTimeout(() => setTransactionLoading(false), 350);
+            }
             const views = ['view-login', 'view-register', 'view-client', 'view-client-history', 'view-meter-check', 'view-meter-history', 'view-admin', 'view-admin-history', 'view-admin-accounts', 'view-admin-reports', 'view-account-settings', 'view-user', 'view-privacy-terms'];
             views.forEach(v => {
                 const element = document.getElementById(v);
@@ -1072,36 +1094,37 @@
             const email = document.getElementById('login-email').value.trim();
             const pass = document.getElementById('login-password').value;
             const errorDiv = document.getElementById('login-error');
-            setTransactionLoading(true, 'Signing in...', '#form-login');
+            withMinimumLoading(async () => {
+                try {
+                    const response = await fetch('/api/auth/login', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ email, password: pass })
+                    });
+                    const payload = await response.json();
+                    if (!response.ok) throw new Error(payload.error || 'Authentication failure');
 
-            fetch('/api/auth/login', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ email, password: pass })
-            }).then(response => response.json().then(payload => ({ response, payload })))
-            .then(({ response, payload }) => {
-                if (!response.ok) throw new Error(payload.error || 'Authentication failure');
+                    authToken = payload.token;
+                    const foundUser = {
+                        id: payload.account_number,
+                        name: payload.name,
+                        email: email,
+                        role: payload.role,
+                        prevRead: 0,
+                        currRead: 0
+                    };
 
-                authToken = payload.token;
-                const foundUser = {
-                    id: payload.account_number,
-                    name: payload.name,
-                    email: email,
-                    role: payload.role,
-                    prevRead: 0,
-                    currRead: 0
-                };
-
-                errorDiv.classList.add('hidden');
-                currentUserSessionObj = foundUser;
-                saveSession();
-                triggerToast(`Session Authenticated. Welcome, ${foundUser.name}`, 'success');
-                evaluateSessionAccessControls();
-            }).catch(error => {
-                errorDiv.textContent = error.message || "Invalid entry handle credentials. Access Denied.";
-                errorDiv.classList.remove('hidden');
-                triggerToast("Authentication failure", 'error');
-            }).finally(() => setTransactionLoading(false, 'Processing...', '#form-login'));
+                    errorDiv.classList.add('hidden');
+                    currentUserSessionObj = foundUser;
+                    saveSession();
+                    triggerToast(`Session Authenticated. Welcome, ${foundUser.name}`, 'success');
+                    evaluateSessionAccessControls();
+                } catch (error) {
+                    errorDiv.textContent = error.message || "Invalid entry handle credentials. Access Denied.";
+                    errorDiv.classList.remove('hidden');
+                    triggerToast("Authentication failure", 'error');
+                }
+            }, 'Signing in...', 550, '#form-login');
         }
 
         function handleRegister(e) {
@@ -1113,39 +1136,42 @@
             const phone = document.getElementById('register-phone').value.trim();
             const address = document.getElementById('register-address').value.trim();
             const errorDiv = document.getElementById('register-error');
-            setTransactionLoading(true, 'Creating account...', '#form-register');
-
-            fetch('/api/auth/register', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name, email, password, phone, address })
-            }).then(response => response.json().then(payload => ({ response, payload })))
-            .then(({ response, payload }) => {
-                if (!response.ok) throw new Error(payload.error || 'Registration failed');
-                triggerToast("Client profile committed to PostgreSQL.", "success");
-                document.getElementById('form-register').reset();
-                switchView('login');
-            }).catch(error => {
-                errorDiv.textContent = error.message;
-                errorDiv.classList.remove('hidden');
-            }).finally(() => setTransactionLoading(false, 'Processing...', '#form-register'));
+            withMinimumLoading(async () => {
+                try {
+                    const response = await fetch('/api/auth/register', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ name, email, password, phone, address })
+                    });
+                    const payload = await response.json();
+                    if (!response.ok) throw new Error(payload.error || 'Registration failed');
+                    triggerToast("Client profile committed to PostgreSQL.", "success");
+                    document.getElementById('form-register').reset();
+                    switchView('login');
+                } catch (error) {
+                    errorDiv.textContent = error.message;
+                    errorDiv.classList.remove('hidden');
+                }
+            }, 'Creating account...', 650, '#form-register');
         }
 
         function handleLogout() {
-            authToken = null;
-            currentUserSessionObj = null;
-            clearSession();
-            if (window.notificationPollingTimer) clearInterval(window.notificationPollingTimer);
-            document.getElementById('notification-panel').classList.add('hidden');
-            document.getElementById('notification-badge').classList.add('hidden');
-            document.getElementById('nav-profile').classList.add('hidden');
-            document.getElementById('mobile-menu-button').classList.add('hidden');
-            closeMobileSidebar();
-            document.getElementById('sidebar-nav').classList.add('hidden');
-            document.getElementById('realtime-ticker').classList.add('hidden');
-            document.getElementById('form-login').reset();
-            switchView('login');
-            triggerToast("Session context flushed.", "info");
+            withMinimumLoading(async () => {
+                authToken = null;
+                currentUserSessionObj = null;
+                clearSession();
+                if (window.notificationPollingTimer) clearInterval(window.notificationPollingTimer);
+                document.getElementById('notification-panel').classList.add('hidden');
+                document.getElementById('notification-badge').classList.add('hidden');
+                document.getElementById('nav-profile').classList.add('hidden');
+                document.getElementById('mobile-menu-button').classList.add('hidden');
+                closeMobileSidebar();
+                document.getElementById('sidebar-nav').classList.add('hidden');
+                document.getElementById('realtime-ticker').classList.add('hidden');
+                document.getElementById('form-login').reset();
+                switchView('login');
+                triggerToast("Session context flushed.", "info");
+            }, 'Logging out...', 650);
         }
 
         async function loadNotifications() {
