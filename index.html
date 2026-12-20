@@ -70,6 +70,14 @@
             backdrop-filter: blur(4px);
         }
 
+        #view-login,
+        #view-register {
+            width: calc(100% - 2rem);
+            max-width: 28rem;
+            margin-left: auto;
+            margin-right: auto;
+        }
+
         .notification-panel {
             position: fixed;
             top: 64px;
@@ -143,6 +151,23 @@
                 padding: 1rem;
             }
 
+            #main-content.login-page {
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                min-height: calc(100dvh - 64px);
+                background-position: center;
+            }
+
+            #view-login,
+            #view-register {
+                width: 100%;
+                max-width: 28rem;
+                margin-top: 0;
+                margin-bottom: 0;
+                padding: 1.25rem;
+            }
+
             nav {
                 min-height: 64px;
                 padding-left: 1rem !important;
@@ -181,6 +206,12 @@
 
             #main-content {
                 padding: 0.75rem;
+            }
+
+            #main-content.login-page {
+                align-items: flex-start;
+                padding-top: max(1.5rem, env(safe-area-inset-top));
+                padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
             }
 
             #view-login,
@@ -827,19 +858,19 @@
                     });
                 }
             }
+        }
 
-            async function withMinimumLoading(activeOperation, message, minimumDelay = 450, formOrButton = null) {
-                setTransactionLoading(true, message, formOrButton);
-                const startedAt = Date.now();
-                try {
-                    return await activeOperation();
-                } finally {
-                    const elapsed = Date.now() - startedAt;
-                    if (elapsed < minimumDelay) {
-                        await new Promise(resolve => setTimeout(resolve, minimumDelay - elapsed));
-                    }
-                    setTransactionLoading(false, 'Processing...', formOrButton);
+        async function withMinimumLoading(activeOperation, message, minimumDelay = 450, formOrButton = null) {
+            setTransactionLoading(true, message, formOrButton);
+            const startedAt = Date.now();
+            try {
+                return await activeOperation();
+            } finally {
+                const elapsed = Date.now() - startedAt;
+                if (elapsed < minimumDelay) {
+                    await new Promise(resolve => setTimeout(resolve, minimumDelay - elapsed));
                 }
+                setTransactionLoading(false, 'Processing...', formOrButton);
             }
         }
 
