@@ -766,6 +766,8 @@
         let currentUserSessionObj = null;
         let currentActivePaymentSelectionId = null;
         let modalOnConfirmCallback = null;
+        const SESSION_STORAGE_KEY = 'hydroflow.auth';
+        const ACTIVE_VIEW_STORAGE_KEY = 'hydroflow.activeView';
 
         const MOCK_QRS = {
             gcash: "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='150' height='150' viewBox='0 0 4 4'><rect width='4' height='4' fill='white'/><rect x='0' y='0' width='2' height='2' fill='%230052cc'/><rect x='2' y='2' width='2' height='2' fill='%230052cc'/><rect x='0' y='3' width='1' height='1' fill='%230052cc'/><rect x='3' y='0' width='1' height='1' fill='%230052cc'/><circle cx='2' cy='2' r='0.4' fill='blue'/></svg>",
@@ -859,6 +861,60 @@
             document.getElementById('mobile-menu-button').setAttribute('aria-expanded', 'false');
         }
 
+        function saveSession() {
+            if (!authToken || !currentUserSessionObj) return;
+            sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({
+                token: authToken,
+                user: currentUserSessionObj
+            }));
+        }
+
+        function clearSession() {
+            sessionStorage.removeItem(SESSION_STORAGE_KEY);
+            sessionStorage.removeItem(ACTIVE_VIEW_STORAGE_KEY);
+        }
+
+        async function restoreSession() {
+            let saved;
+            try {
+                saved = JSON.parse(sessionStorage.getItem(SESSION_STORAGE_KEY) || 'null');
+            } catch (_) {
+                saved = null;
+            }
+            if (!saved || !saved.token || !saved.user) {
+                clearSession();
+                switchView('login');
+                return;
+            }
+
+            authToken = saved.token;
+            try {
+                const response = await fetch('/api/profile', {
+                    headers: { 'Authorization': `Bearer ${authToken}` },
+                    cache: 'no-store'
+                });
+                if (!response.ok) throw new Error('Session expired');
+                const payload = await response.json();
+                currentUserSessionObj = {
+                    ...saved.user,
+                    id: payload.user.account_number,
+                    name: payload.user.name,
+                    email: payload.user.email,
+                    role: payload.user.role
+                };
+                saveSession();
+                evaluateSessionAccessControls(
+                    sessionStorage.getItem(ACTIVE_VIEW_STORAGE_KEY) || null
+                );
+            } catch (_) {
+                clearSession();
+                authToken = null;
+                currentUserSessionObj = null;
+                switchView('login');
+                triggerToast('Your session expired. Please log in again.', 'info');
+            }
+        }
+
         function switchView(targetViewId) {
             if (window.innerWidth < 768) closeMobileSidebar();
             const views = ['view-login', 'view-register', 'view-client', 'view-client-history', 'view-meter-check', 'view-meter-history', 'view-admin', 'view-admin-history', 'view-admin-accounts', 'view-admin-reports', 'view-account-settings', 'view-user', 'view-privacy-terms'];
@@ -896,6 +952,10 @@
             if (targetViewId === 'account-settings') loadAccountSettingsForm();
             if (targetViewId === 'user') loadUserProfile();
             if (targetViewId === 'privacy-terms') loadPrivacyTerms();
+            if (currentUserSessionObj
+                && !['login', 'register'].includes(targetViewId)) {
+                sessionStorage.setItem(ACTIVE_VIEW_STORAGE_KEY, targetViewId);
+            }
         }
 
         function handleLoginSubmit(e) {
@@ -924,6 +984,7 @@
 
                 errorDiv.classList.add('hidden');
                 currentUserSessionObj = foundUser;
+                saveSession();
                 triggerToast(`Session Authenticated. Welcome, ${foundUser.name}`, 'success');
                 evaluateSessionAccessControls();
             }).catch(error => {
@@ -962,6 +1023,7 @@
         function handleLogout() {
             authToken = null;
             currentUserSessionObj = null;
+            clearSession();
             if (window.notificationPollingTimer) clearInterval(window.notificationPollingTimer);
             document.getElementById('notification-panel').classList.add('hidden');
             document.getElementById('notification-badge').classList.add('hidden');
@@ -1044,7 +1106,7 @@
             } catch (_) {}
         }
 
-        function evaluateSessionAccessControls() {
+        function evaluateSessionAccessControls(preferredView = null) {
             if (!currentUserSessionObj) {
                 handleLogout();
                 return;
@@ -1065,13 +1127,25 @@
 
             if (currentUserSessionObj.role === 'client') {
                 document.getElementById('nav-group-client').classList.remove('hidden');
-                switchView('client');
+                switchView(
+                    ['client', 'client-history', 'account-settings', 'user', 'privacy-terms'].includes(preferredView)
+                        ? preferredView
+                        : 'client'
+                );
             } else if (currentUserSessionObj.role === 'checker') {
                 document.getElementById('nav-group-checker').classList.remove('hidden');
-                switchView('meter-check');
+                switchView(
+                    ['meter-check', 'meter-history', 'account-settings', 'user', 'privacy-terms'].includes(preferredView)
+                        ? preferredView
+                        : 'meter-check'
+                );
             } else if (currentUserSessionObj.role === 'admin') {
                 document.getElementById('nav-group-admin').classList.remove('hidden');
-                switchView('admin');
+                switchView(
+                    ['admin', 'admin-history', 'admin-accounts', 'admin-reports', 'account-settings', 'user', 'privacy-terms'].includes(preferredView)
+                        ? preferredView
+                        : 'admin'
+                );
             }
         }
 
@@ -1178,6 +1252,7 @@
                     email: phpUser.email,
                     role: phpUser.role
                 };
+                saveSession();
 
                 document.getElementById('user-display').textContent =
                     `${currentUserSessionObj.name} (${currentUserSessionObj.role.toUpperCase()})`;
@@ -2004,7 +2079,7 @@
             if (mainContent && !currentUserSessionObj) {
                 mainContent.classList.add('login-page');
             }
-            evaluateSessionAccessControls();
+            restoreSession();
         });
     </script>
 </body>
