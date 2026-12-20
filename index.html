@@ -876,11 +876,6 @@
 
         const nativeFetch = window.fetch.bind(window);
         window.fetch = async (input, options = {}) => {
-            const isPrivilegedRole = authToken
-                && currentUserSessionObj
-                && ['admin', 'checker', 'client'].includes(currentUserSessionObj.role);
-            if (!isPrivilegedRole) return nativeFetch(input, options);
-
             const controller = new AbortController();
             if (options.signal) {
                 options.signal.addEventListener('abort', () => controller.abort(), { once: true });
@@ -1074,10 +1069,12 @@
         function switchView(targetViewId) {
             if (window.innerWidth < 768) closeMobileSidebar();
             if (currentUserSessionObj
-                && !['login', 'register'].includes(targetViewId)
-                && targetViewId !== sessionStorage.getItem(ACTIVE_VIEW_STORAGE_KEY)) {
-                setTransactionLoading(true, 'Loading dashboard...');
-                setTimeout(() => setTransactionLoading(false), 350);
+                && !['login', 'register'].includes(targetViewId)) {
+                withMinimumLoading(
+                    async () => Promise.resolve(),
+                    'Loading dashboard...',
+                    350
+                );
             }
             const views = ['view-login', 'view-register', 'view-client', 'view-client-history', 'view-meter-check', 'view-meter-history', 'view-admin', 'view-admin-history', 'view-admin-accounts', 'view-admin-reports', 'view-account-settings', 'view-user', 'view-privacy-terms'];
             views.forEach(v => {
