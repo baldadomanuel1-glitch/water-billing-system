@@ -330,6 +330,28 @@ async function initializeDatabase() {
        VALUES ($1, $2, $3, $4, 'admin')`,
       ['ADMIN001', 'Default Administrator', adminEmail, hash]
     );
+  } else {
+    const current = await pool.query(
+      'SELECT password_hash FROM users WHERE id = $1',
+      [existing.rows[0].id]
+    );
+    const passwordMatches = await bcrypt.compare(
+      adminPassword,
+      current.rows[0].password_hash
+    );
+    if (!passwordMatches) {
+      const hash = await bcrypt.hash(adminPassword, 12);
+      await pool.query(
+        `UPDATE users SET password_hash=$1, role='admin', status='active'
+         WHERE id=$2`,
+        [hash, existing.rows[0].id]
+      );
+    } else {
+      await pool.query(
+        `UPDATE users SET role='admin', status='active' WHERE id=$1`,
+        [existing.rows[0].id]
+      );
+    }
   }
 
   const checkerEmail = process.env.CHECKER_EMAIL || 'checker@water.com';
@@ -342,6 +364,28 @@ async function initializeDatabase() {
        VALUES ($1, $2, $3, $4, 'checker')`,
       ['CHECKER001', 'Default Meter Checker', checkerEmail, hash]
     );
+  } else {
+    const current = await pool.query(
+      'SELECT password_hash FROM users WHERE id = $1',
+      [checkerExisting.rows[0].id]
+    );
+    const passwordMatches = await bcrypt.compare(
+      checkerPassword,
+      current.rows[0].password_hash
+    );
+    if (!passwordMatches) {
+      const hash = await bcrypt.hash(checkerPassword, 12);
+      await pool.query(
+        `UPDATE users SET password_hash=$1, role='checker', status='active'
+         WHERE id=$2`,
+        [hash, checkerExisting.rows[0].id]
+      );
+    } else {
+      await pool.query(
+        `UPDATE users SET role='checker', status='active' WHERE id=$1`,
+        [checkerExisting.rows[0].id]
+      );
+    }
   }
 }
 
