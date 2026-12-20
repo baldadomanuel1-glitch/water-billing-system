@@ -338,7 +338,10 @@
                         <label class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Passphrase Validation Token</label>
                         <input id="login-password" type="password" required class="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-blue-500 text-sm" placeholder="••••••••">
                     </div>
-                    <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 rounded transition shadow-sm">Authorize Session</button>
+                    <div class="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2">
+                        <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 rounded transition shadow-sm">Authorize Session</button>
+                        <button type="button" onclick="resetLoginForm()" class="w-full sm:w-auto px-4 py-2 border border-slate-300 text-slate-700 hover:bg-slate-50 font-medium rounded transition shadow-sm">Reset</button>
+                    </div>
                 </form>
 
 
@@ -1068,14 +1071,6 @@
 
         function switchView(targetViewId) {
             if (window.innerWidth < 768) closeMobileSidebar();
-            if (currentUserSessionObj
-                && !['login', 'register'].includes(targetViewId)) {
-                withMinimumLoading(
-                    async () => Promise.resolve(),
-                    'Loading dashboard...',
-                    350
-                );
-            }
             const views = ['view-login', 'view-register', 'view-client', 'view-client-history', 'view-meter-check', 'view-meter-history', 'view-admin', 'view-admin-history', 'view-admin-accounts', 'view-admin-reports', 'view-account-settings', 'view-user', 'view-privacy-terms'];
             views.forEach(v => {
                 const element = document.getElementById(v);
@@ -1115,6 +1110,13 @@
                 && !['login', 'register'].includes(targetViewId)) {
                 sessionStorage.setItem(ACTIVE_VIEW_STORAGE_KEY, targetViewId);
             }
+        }
+
+        function resetLoginForm() {
+            document.getElementById('form-login').reset();
+            document.getElementById('login-error').classList.add('hidden');
+            document.getElementById('login-email').focus();
+            triggerToast('Login form cleared.', 'info');
         }
 
         function handleLoginSubmit(e) {
@@ -1914,7 +1916,12 @@
                             <td class="p-4 text-slate-600">${account.address || 'No address'}</td>
                             <td class="p-4 font-mono">${account.current_reading || 0} m³</td>
                             <td class="p-4"><span class="px-2 py-1 rounded-full text-xs font-bold ${account.status === 'active' ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}">${account.status || 'active'}</span></td>
-                            <td class="p-4 text-center"><button onclick="setAccountStatus(${account.id}, '${account.status === 'suspended' ? 'active' : 'suspended'}')" class="px-3 py-1.5 border rounded text-xs font-bold ${account.status === 'suspended' ? 'text-emerald-700' : 'text-red-700'}">${account.status === 'suspended' ? 'Reactivate' : 'Suspend'}</button></td>`;
+                            <td class="p-4 text-center">
+                                <div class="flex flex-wrap justify-center gap-1.5">
+                                    <button onclick="setAccountStatus(${account.id}, '${account.status === 'suspended' ? 'active' : 'suspended'}')" class="px-3 py-1.5 border rounded text-xs font-bold ${account.status === 'suspended' ? 'text-emerald-700' : 'text-red-700'}">${account.status === 'suspended' ? 'Reactivate' : 'Suspend'}</button>
+                                    <button onclick="confirmDeleteAccount(${account.id}, ${JSON.stringify(account.name).replace(/</g, '\\u003c')})" class="px-3 py-1.5 border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 rounded text-xs font-bold">Delete</button>
+                                </div>
+                            </td>`;
                         container.appendChild(tr);
                     });
                 }).catch(error => triggerToast(error.message, 'error'));
@@ -1933,6 +1940,27 @@
                 renderAdminAccounts();
             }).catch(error => triggerToast(error.message, 'error'))
               .finally(() => setTransactionLoading(false));
+        }
+
+        function confirmDeleteAccount(userId, userName) {
+            openConfirmationModal(
+                'Delete Account',
+                `Permanently delete ${userName}? This removes the account, meter, bills, payment records, and associated notifications.`,
+                '🗑️',
+                'Delete Account',
+                'bg-red-600 hover:bg-red-700 text-white',
+                () => fetch(`/api/admin/accounts/${userId}`, {
+                    method: 'DELETE',
+                    headers: { 'Authorization': `Bearer ${authToken}` }
+                }).then(async response => {
+                    const result = await response.json();
+                    if (!response.ok) throw new Error(result.error || 'Account deletion failed');
+                    triggerToast('Account deleted successfully.', 'success');
+                    renderAdminAccounts();
+                }).catch(error => {
+                    triggerToast(error.message, 'error');
+                })
+            );
         }
 
         function loadAdminReports() {

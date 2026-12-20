@@ -721,6 +721,50 @@ app.patch('/api/admin/accounts/:userId/status', authenticateToken, requireRole('
   res.json({ success: true, account: result.rows[0] });
 });
 
+app.delete('/api/admin/accounts/:userId', authenticateToken, requireRole('admin'), async (req, res) => {
+  const userId = Number(req.params.userId);
+  if (!Number.isInteger(userId) || userId <= 0) {
+    return res.status(400).json({ error: 'Invalid account identifier' });
+  }
+  if (userId === req.user.id) {
+    return res.status(400).json({ error: 'The active administrator account cannot be deleted' });
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const target = await client.query(
+      'SELECT id,name,account_number,role FROM users WHERE id=$1 FOR UPDATE',
+      [userId]
+    );
+    if (!target.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Account not found' });
+    }
+    if (!['client', 'checker'].includes(target.rows[0].role)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'This account role cannot be deleted from Account Management' });
+    }
+
+    await client.query(
+      'INSERT INTO audit_logs (actor_id,action,entity_type,entity_id,details) VALUES ($1,$2,$3,$4,$5)',
+      [req.user.id, 'account_deleted', 'user', String(userId), {
+        accountNumber: target.rows[0].account_number,
+        name: target.rows[0].name,
+        role: target.rows[0].role
+      }]
+    );
+    await client.query('DELETE FROM users WHERE id=$1', [userId]);
+    await client.query('COMMIT');
+    res.json({ success: true });
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    res.status(500).json({ error: 'Account deletion failed' });
+  } finally {
+    client.release();
+  }
+});
+
 app.get('/api/admin/transactions', authenticateToken, requireRole('admin'), async (_req, res) => {
   const result = await pool.query(`
     SELECT pt.*, b.bill_number, b.billing_month, u.name, u.account_number,
