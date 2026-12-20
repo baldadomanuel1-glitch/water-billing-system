@@ -289,6 +289,14 @@ async function initializeDatabase() {
   await pool.query(`ALTER TABLE bills ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMPTZ`);
   await pool.query(`ALTER TABLE bills ADD COLUMN IF NOT EXISTS notes TEXT`);
   await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS uq_meter_readings_user_billing_month
+    ON meter_readings (user_id, billing_month)
+  `);
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS uq_bills_user_billing_month
+    ON bills (user_id, billing_month)
+  `);
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS privacy_terms (
       id SERIAL PRIMARY KEY,
       section_key VARCHAR(50) UNIQUE NOT NULL,
@@ -465,6 +473,7 @@ app.post('/api/auth/login', loginLimiter, async (req, res) => {
 });
 
 app.post('/api/auth/register', async (req, res) => {
+  const client = await pool.connect();
   try {
     const name = cleanText(req.body.name, 100);
     const email = cleanText(req.body.email, 254).toLowerCase();
@@ -477,25 +486,30 @@ app.post('/api/auth/register', async (req, res) => {
     if (!isValidPassword(password)) {
       return res.status(400).json({ error: 'Password must be 12-128 characters and include uppercase, lowercase, number, and symbol' });
     }
-    const existing = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
+    const existing = await client.query('SELECT id FROM users WHERE email = $1', [email]);
     if (existing.rows.length) return res.status(409).json({ error: 'This email is already registered' });
 
     const accountNumber = `HF-${Math.floor(100000 + Math.random() * 900000)}`;
     const passwordHash = await bcrypt.hash(password, 12);
-    const result = await pool.query(
+    await client.query('BEGIN');
+    const result = await client.query(
       `INSERT INTO users (account_number, name, email, password_hash, role, phone, address)
        VALUES ($1, $2, $3, $4, 'client', $5, $6) RETURNING id, account_number, name, role`,
       [accountNumber, name, email, passwordHash, phone, address]
     );
     const user = result.rows[0];
-    await pool.query(
+    await client.query(
       'INSERT INTO meters (user_id, previous_reading, current_reading) VALUES ($1, 0, 0)',
       [user.id]
     );
+    await client.query('COMMIT');
     const token = jwt.sign({ id: user.id, role: user.role, name: user.name }, JWT_SECRET, { expiresIn: '30m', algorithm: 'HS256' });
     res.status(201).json({ token, role: user.role, name: user.name, account_number: user.account_number });
   } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
     res.status(500).json({ error: 'Registration failed' });
+  } finally {
+    client.release();
   }
 });
 
@@ -518,6 +532,11 @@ app.put('/api/profile', authenticateToken, async (req, res) => {
   if (password && !isValidPassword(password)) {
     return res.status(400).json({ error: 'Password must be 12-128 characters and include uppercase, lowercase, number, and symbol' });
   }
+  const duplicate = await pool.query(
+    'SELECT id FROM users WHERE email=$1 AND id<>$2 LIMIT 1',
+    [email, req.user.id]
+  );
+  if (duplicate.rows.length) return res.status(409).json({ error: 'This email is already in use' });
 
   let result;
   if (password) {
@@ -569,8 +588,8 @@ app.post('/api/client/pay/:billId', authenticateToken, requireRole('client'), up
   try {
     await client.query('BEGIN');
     const bill = await client.query(
-      'SELECT id, total_amount FROM bills WHERE id = $1 AND user_id = $2 AND status IN ($3, $4) FOR UPDATE',
-      [req.params.billId, req.user.id, 'unpaid', 'pending_payment']
+      'SELECT id, total_amount FROM bills WHERE id = $1 AND user_id = $2 AND status IN ($3, $4, $5) FOR UPDATE',
+      [req.params.billId, req.user.id, 'unpaid', 'pending_payment', 'rejected']
     );
     if (!bill.rows.length) {
       await client.query('ROLLBACK');
@@ -643,6 +662,7 @@ app.get('/api/admin/clients', authenticateToken, requireRole('admin', 'checker')
 });
 
 app.post('/api/admin/accounts', authenticateToken, requireRole('admin'), async (req, res) => {
+  const client = await pool.connect();
   try {
     const name = cleanText(req.body.name, 100);
     const email = cleanText(req.body.email, 254).toLowerCase();
@@ -654,27 +674,38 @@ app.post('/api/admin/accounts', authenticateToken, requireRole('admin'), async (
     if (!isValidPassword(password)) {
       return res.status(400).json({ error: 'Temporary password must meet password complexity requirements' });
     }
-    const existing = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
-    if (existing.rows.length) return res.status(409).json({ error: 'Email is already registered' });
+    await client.query('BEGIN');
+    const existing = await client.query('SELECT id FROM users WHERE email = $1', [email]);
+    if (existing.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Email is already registered' });
+    }
     const accountNumber = role === 'checker'
       ? `CHECK-${Date.now().toString().slice(-6)}`
       : `HF-${Math.floor(100000 + Math.random() * 900000)}`;
     const hash = await bcrypt.hash(password, 12);
-    const result = await pool.query(
+    const result = await client.query(
       `INSERT INTO users (account_number,name,email,password_hash,role,phone,address,status)
        VALUES ($1,$2,$3,$4,$5,$6,$7,'active') RETURNING id,account_number,name,email,role,phone,address,status`,
       [accountNumber, name, email, hash, role, phone, address]
     );
     if (role === 'client') {
-      await pool.query(
+      await client.query(
         'INSERT INTO meters (user_id,previous_reading,current_reading) VALUES ($1,0,0)',
         [result.rows[0].id]
       );
     }
-    await writeAudit(req.user.id, 'account_created', 'user', result.rows[0].id, { email, role });
+    await client.query(
+      'INSERT INTO audit_logs (actor_id,action,entity_type,entity_id,details) VALUES ($1,$2,$3,$4,$5)',
+      [req.user.id, 'account_created', 'user', String(result.rows[0].id), { email, role }]
+    );
+    await client.query('COMMIT');
     res.status(201).json({ success: true, account: result.rows[0] });
   } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
     res.status(500).json({ error: 'Account creation failed' });
+  } finally {
+    client.release();
   }
 });
 
@@ -761,7 +792,9 @@ app.post('/api/admin/bill', authenticateToken, requireRole('admin', 'checker'), 
   try {
     await client.query('BEGIN');
     const meterResult = await client.query(
-      'SELECT id, current_reading FROM meters WHERE user_id = $1 FOR UPDATE',
+      `SELECT m.id,m.current_reading,u.role,u.status
+       FROM meters m JOIN users u ON u.id=m.user_id
+       WHERE m.user_id=$1 FOR UPDATE`,
       [userId]
     );
     if (!meterResult.rows.length) {
@@ -769,6 +802,10 @@ app.post('/api/admin/bill', authenticateToken, requireRole('admin', 'checker'), 
       return res.status(404).json({ error: 'Client meter not found' });
     }
     const meter = meterResult.rows[0];
+    if (meter.role !== 'client' || meter.status !== 'active') {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: 'Target account is not active or is not a client' });
+    }
     const previous = Number(meter.current_reading);
     if (current < previous) {
       await client.query('ROLLBACK');
@@ -874,7 +911,9 @@ app.post('/api/admin/verify-payment/:billId', authenticateToken, requireRole('ad
         );
       }
     } else {
-      nextStatus = 'rejected';
+      nextStatus = current === 'pending_verification' ? 'pending_payment'
+        : current === 'pending_admin_approval' ? 'rejected'
+        : 'rejected';
       await client.query(
         'UPDATE bills SET status = $1, rejection_reason = $2 WHERE id = $3',
         [nextStatus, reason, req.params.billId]
@@ -1004,19 +1043,35 @@ app.post('/api/admin/notices', authenticateToken, requireRole('admin'), async (r
     ? req.body.targetRole : 'all';
   const endsAt = req.body.endsAt ? String(req.body.endsAt) : null;
   if (!title || !message) return res.status(400).json({ error: 'Title and message are required' });
-  const result = await pool.query(
-    `INSERT INTO service_notices (title,message,notice_type,ends_at,created_by)
-     VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-    [title, message, noticeType, endsAt, req.user.id]
-  );
-  await pool.query(
-    `INSERT INTO notifications
-     (title,message,notification_type,target_role,expires_at,created_by)
-     VALUES ($1,$2,$3,$4,$5,$6)`,
-    [title, message, noticeType, targetRole, endsAt, req.user.id]
-  );
-  await writeAudit(req.user.id, 'notice_created', 'notice', result.rows[0].id, { title, noticeType });
-  res.status(201).json({ success: true, notice: result.rows[0] });
+  if (endsAt && Number.isNaN(Date.parse(endsAt))) {
+    return res.status(400).json({ error: 'Invalid notice expiry date' });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await client.query(
+      `INSERT INTO service_notices (title,message,notice_type,ends_at,created_by)
+       VALUES ($1,$2,$3,$4,$5) RETURNING *`,
+      [title, message, noticeType, endsAt, req.user.id]
+    );
+    await client.query(
+      `INSERT INTO notifications
+       (title,message,notification_type,target_role,expires_at,created_by)
+       VALUES ($1,$2,$3,$4,$5,$6)`,
+      [title, message, noticeType, targetRole, endsAt, req.user.id]
+    );
+    await client.query(
+      'INSERT INTO audit_logs (actor_id,action,entity_type,entity_id,details) VALUES ($1,$2,$3,$4,$5)',
+      [req.user.id, 'notice_created', 'notice', String(result.rows[0].id), { title, noticeType }]
+    );
+    await client.query('COMMIT');
+    res.status(201).json({ success: true, notice: result.rows[0] });
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    res.status(500).json({ error: 'Notice publication failed' });
+  } finally {
+    client.release();
+  }
 });
 
 app.get('/api/admin/audit-log', authenticateToken, requireRole('admin'), async (_req, res) => {

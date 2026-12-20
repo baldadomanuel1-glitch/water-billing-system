@@ -22,6 +22,30 @@
         .app-card { border-radius: 1rem; border: 1px solid #e2e8f0; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.055); }
         .metric-card { border-radius: 0.875rem; border: 1px solid #e2e8f0; background: #fff; box-shadow: 0 8px 24px rgba(15, 23, 42, 0.04); }
         .nav-link { border-radius: 0.55rem; }
+        #global-loading {
+            position: fixed;
+            inset: 0;
+            z-index: 100;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            background: rgba(15, 23, 42, 0.38);
+            backdrop-filter: blur(3px);
+        }
+        #global-loading.active { display: flex; }
+        .loading-spinner {
+            width: 42px;
+            height: 42px;
+            border-radius: 9999px;
+            border: 4px solid rgba(255,255,255,0.35);
+            border-top-color: #ffffff;
+            animation: hydroflow-spin 0.75s linear infinite;
+        }
+        @keyframes hydroflow-spin { to { transform: rotate(360deg); } }
+        button:disabled, input:disabled, select:disabled {
+            cursor: not-allowed;
+            opacity: 0.65;
+        }
 
         .nav-link {
             transition: all 0.2s ease-in-out;
@@ -478,7 +502,7 @@
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                             <div>
                                 <label class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Current Meter Metric (m³)</label>
-                                <input id="checker-volume-input" type="number" required min="0" class="w-full px-3 py-2.5 border border-slate-300 rounded focus:outline-none focus:border-blue-500 text-sm font-mono" placeholder="e.g. 165">
+                                <input id="checker-volume-input" type="number" required min="0" step="0.01" class="w-full px-3 py-2.5 border border-slate-300 rounded focus:outline-none focus:border-blue-500 text-sm font-mono" placeholder="e.g. 165.25">
                             </div>
                             <div>
                                 <label for="checker-due-date-input" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Statement Due Date Cutoff</label>
@@ -756,6 +780,12 @@
         <span id="toast-icon" class="text-base">🔔</span>
         <span id="toast-message">Data streams updated successfully.</span>
     </div>
+    <div id="global-loading" role="status" aria-live="polite" aria-label="Processing transaction">
+        <div class="bg-slate-900/95 text-white px-6 py-5 rounded-xl shadow-2xl flex flex-col items-center gap-3">
+            <div class="loading-spinner"></div>
+            <span id="global-loading-text" class="text-sm font-semibold">Processing...</span>
+        </div>
+    </div>
 
     <script>
         const PESO_PER_M3_RATE = 45.00; 
@@ -768,6 +798,36 @@
         let modalOnConfirmCallback = null;
         const SESSION_STORAGE_KEY = 'hydroflow.auth';
         const ACTIVE_VIEW_STORAGE_KEY = 'hydroflow.activeView';
+        let activeLoadingCount = 0;
+
+        function setTransactionLoading(active, message = 'Processing...', formOrButton = null) {
+            activeLoadingCount = Math.max(0, activeLoadingCount + (active ? 1 : -1));
+            const overlay = document.getElementById('global-loading');
+            document.getElementById('global-loading-text').textContent = message;
+            overlay.classList.toggle('active', activeLoadingCount > 0);
+
+            if (formOrButton) {
+                if (typeof formOrButton === 'string') {
+                    formOrButton = document.querySelector(formOrButton);
+                }
+                if (formOrButton) {
+                    const controls = formOrButton.matches('button,input,select')
+                        ? [formOrButton]
+                        : Array.from(formOrButton.querySelectorAll('button,input,select'));
+                    controls.forEach(control => {
+                        if (active) {
+                            if (!control.dataset.originalDisabled) {
+                                control.dataset.originalDisabled = control.disabled ? 'true' : 'false';
+                            }
+                            control.disabled = true;
+                        } else {
+                            if (control.dataset.originalDisabled !== 'true') control.disabled = false;
+                            delete control.dataset.originalDisabled;
+                        }
+                    });
+                }
+            }
+        }
 
         const MOCK_QRS = {
             gcash: "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='150' height='150' viewBox='0 0 4 4'><rect width='4' height='4' fill='white'/><rect x='0' y='0' width='2' height='2' fill='%230052cc'/><rect x='2' y='2' width='2' height='2' fill='%230052cc'/><rect x='0' y='3' width='1' height='1' fill='%230052cc'/><rect x='3' y='0' width='1' height='1' fill='%230052cc'/><circle cx='2' cy='2' r='0.4' fill='blue'/></svg>",
@@ -824,9 +884,24 @@
             confirmBtn.textContent = confirmText;
             
             modalOnConfirmCallback = onConfirm;
+            confirmBtn.disabled = false;
             confirmBtn.onclick = () => {
-                if (modalOnConfirmCallback) modalOnConfirmCallback();
-                closeConfirmationModal();
+                if (confirmBtn.disabled) return;
+                confirmBtn.disabled = true;
+                confirmBtn.textContent = 'Processing...';
+                setTransactionLoading(true, 'Processing transaction...');
+                let result;
+                try {
+                    result = modalOnConfirmCallback ? modalOnConfirmCallback() : undefined;
+                } catch (_) {
+                    result = Promise.resolve();
+                }
+                Promise.resolve(result).finally(() => {
+                    setTransactionLoading(false);
+                    confirmBtn.disabled = false;
+                    confirmBtn.textContent = confirmText;
+                    closeConfirmationModal();
+                });
             };
 
             modal.classList.remove('hidden');
@@ -963,6 +1038,7 @@
             const email = document.getElementById('login-email').value.trim();
             const pass = document.getElementById('login-password').value;
             const errorDiv = document.getElementById('login-error');
+            setTransactionLoading(true, 'Signing in...', '#form-login');
 
             fetch('/api/auth/login', {
                 method: 'POST',
@@ -991,7 +1067,7 @@
                 errorDiv.textContent = error.message || "Invalid entry handle credentials. Access Denied.";
                 errorDiv.classList.remove('hidden');
                 triggerToast("Authentication failure", 'error');
-            });
+            }).finally(() => setTransactionLoading(false, 'Processing...', '#form-login'));
         }
 
         function handleRegister(e) {
@@ -1003,6 +1079,7 @@
             const phone = document.getElementById('register-phone').value.trim();
             const address = document.getElementById('register-address').value.trim();
             const errorDiv = document.getElementById('register-error');
+            setTransactionLoading(true, 'Creating account...', '#form-register');
 
             fetch('/api/auth/register', {
                 method: 'POST',
@@ -1017,7 +1094,7 @@
             }).catch(error => {
                 errorDiv.textContent = error.message;
                 errorDiv.classList.remove('hidden');
-            });
+            }).finally(() => setTransactionLoading(false, 'Processing...', '#form-register'));
         }
 
         function handleLogout() {
@@ -1235,6 +1312,7 @@
             const password = document.getElementById('settings-password').value;
             const phone = document.getElementById('settings-phone').value.trim();
             const address = document.getElementById('settings-address').value.trim();
+            setTransactionLoading(true, 'Saving profile...', '#form-account-settings');
 
             fetch('/api/profile', {
                 method: 'PUT',
@@ -1260,7 +1338,7 @@
                 triggerToast("Account credentials synchronized successfully.", "success");
             }).catch(error => {
                 triggerToast(error.message, "error");
-            });
+            }).finally(() => setTransactionLoading(false, 'Processing...', '#form-account-settings'));
         }
 
         function renderClientDashboard() {
@@ -1300,7 +1378,8 @@
                 b.status === 'Unpaid' ||
                 b.status === 'Pending Payment' ||
                 b.status === 'Pending Admin Approval' ||
-                b.status === 'Pending Verification'
+                b.status === 'Pending Verification' ||
+                b.status === 'Rejected'
             );
             const paid = localMasterBillsArray.filter(b => b.status === 'Approved');
             document.getElementById('summary-current-reading').textContent = `${currentUserSessionObj.currRead || 0} m³`;
@@ -1331,7 +1410,7 @@
             document.getElementById('client-consumption-display').textContent = `${currentUserSessionObj.currRead} m³ Current Dial Index`;
 
             const clientBills = localMasterBillsArray.filter(b => 
-                b.userId === currentUserSessionObj.id && (b.status === 'Unpaid' || b.status === 'Pending Payment' || b.status === 'Pending Admin Approval' || b.status === 'Pending Verification')
+                b.userId === currentUserSessionObj.id && (b.status === 'Unpaid' || b.status === 'Pending Payment' || b.status === 'Pending Admin Approval' || b.status === 'Pending Verification' || b.status === 'Rejected')
             );
 
             if (clientBills.length === 0) {
@@ -1357,6 +1436,13 @@
                 } else if (bill.status === 'Pending Verification') {
                     actionButtonHtml = `<span class="text-xs text-indigo-500 font-medium">Remittance Processing</span>`;
                     statusBadgeColor = "bg-indigo-100 text-indigo-800 border-indigo-200";
+                } else if (bill.status === 'Rejected') {
+                    if (bill.paymentProofPhoto) {
+                        actionButtonHtml = `<button onclick="initiateCheckoutTerminal('${bill.id}')" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded transition shadow-sm">Retry Payment</button>`;
+                    } else {
+                        actionButtonHtml = `<span class="text-xs text-red-600">Meter entry rejected</span>`;
+                    }
+                    statusBadgeColor = "bg-red-100 text-red-800 border-red-200";
                 }
 
                 tr.innerHTML = `
@@ -1456,6 +1542,7 @@
                 triggerToast("A payment proof image is required.", "error");
                 return;
             }
+            setTransactionLoading(true, 'Submitting payment...', '#payment-active-form');
             const formData = new FormData();
             formData.append('proof', proofFile);
             formData.append('depositorName', depositor);
@@ -1472,7 +1559,8 @@
                 triggerToast("Remittance payload dispatched to Admin verification ledger queue.", "success");
                 document.getElementById('payment-active-form').reset();
                 renderClientDashboard();
-            }).catch(error => triggerToast(error.message, 'error'));
+            }).catch(error => triggerToast(error.message, 'error'))
+              .finally(() => setTransactionLoading(false, 'Processing...', '#payment-active-form'));
         }
 
         function renderClientHistory() {
@@ -1560,9 +1648,18 @@
         function submitFieldReading(e) {
             e.preventDefault();
             const targetHouseId = document.getElementById('checker-target-house').value;
-            const rawVolumeVal = parseInt(document.getElementById('checker-volume-input').value);
+            const rawVolumeVal = Number(document.getElementById('checker-volume-input').value);
             const dueDate = document.getElementById('checker-due-date-input').value;
             const photoFile = document.getElementById('checker-photo-input').files[0];
+            if (!Number.isFinite(rawVolumeVal) || rawVolumeVal < 0) {
+                triggerToast('Enter a valid meter reading.', 'error');
+                return;
+            }
+            const readingText = document.getElementById('checker-volume-input').value;
+            if (!/^\d+(?:\.\d{1,2})?$/.test(readingText)) {
+                triggerToast('Meter readings may have at most two decimal places.', 'error');
+                return;
+            }
 
             const foundClient = localUsersArray.find(u => u.id === targetHouseId);
             if (!foundClient) return;
@@ -1586,6 +1683,7 @@
         function finalizeFieldMeterEntrySubmission(client, rawVolumeVal, dueDate, base64Image) {
             const dateObj = new Date();
             const currentMonthYearString = dateObj.toLocaleString('default', { month: 'long', year: 'numeric' });
+            setTransactionLoading(true, 'Submitting meter reading...', '#form-meter-entry');
             fetch('/api/admin/bill', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
@@ -1602,7 +1700,8 @@
                 triggerToast("Entry structural payload queued for Admin verification review.", "success");
                 document.getElementById('form-meter-entry').reset();
                 populateMeterCheckerSelectionDropdown();
-            }).catch(error => triggerToast(error.message, 'error'));
+            }).catch(error => triggerToast(error.message, 'error'))
+              .finally(() => setTransactionLoading(false, 'Processing...', '#form-meter-entry'));
         }
 
         function renderMeterCheckerHistory() {
@@ -1693,7 +1792,7 @@
                         role: document.getElementById('new-account-role').value,
                         password: document.getElementById('new-account-password').value
                     };
-                    fetch('/api/admin/accounts', {
+                    return fetch('/api/admin/accounts', {
                         method: 'POST',
                         headers: {'Content-Type':'application/json','Authorization':`Bearer ${authToken}`},
                         body: JSON.stringify(payload)
@@ -1734,6 +1833,7 @@
         }
 
         function setAccountStatus(userId, status) {
+            setTransactionLoading(true, 'Updating account...');
             fetch(`/api/admin/accounts/${userId}/status`, {
                 method: 'PATCH',
                 headers: {'Content-Type':'application/json','Authorization':`Bearer ${authToken}`},
@@ -1743,7 +1843,8 @@
                 if (!response.ok) throw new Error(result.error || 'Status update failed');
                 triggerToast(`Account ${status}.`, 'success');
                 renderAdminAccounts();
-            }).catch(error => triggerToast(error.message, 'error'));
+            }).catch(error => triggerToast(error.message, 'error'))
+              .finally(() => setTransactionLoading(false));
         }
 
         function loadAdminReports() {
@@ -1763,6 +1864,7 @@
         }
 
         function saveTariff(tariffId) {
+            setTransactionLoading(true, 'Saving tariff...');
             fetch(`/api/admin/tariffs/${tariffId}`, {
                 method: 'PUT',
                 headers: {'Content-Type':'application/json','Authorization':`Bearer ${authToken}`},
@@ -1774,7 +1876,8 @@
                 const result = await response.json();
                 if (!response.ok) throw new Error(result.error || 'Tariff update failed');
                 triggerToast('Tariff updated.', 'success');
-            }).catch(error => triggerToast(error.message, 'error'));
+            }).catch(error => triggerToast(error.message, 'error'))
+              .finally(() => setTransactionLoading(false));
         }
 
         function publishServiceNotice() {
@@ -1785,6 +1888,7 @@
                 targetRole: document.getElementById('notice-audience').value,
                 endsAt: document.getElementById('notice-ends').value || null
             };
+            setTransactionLoading(true, 'Publishing notice...');
             fetch('/api/admin/notices', {
                 method:'POST',
                 headers:{'Content-Type':'application/json','Authorization':`Bearer ${authToken}`},
@@ -1796,7 +1900,8 @@
                 loadNotifications();
                 document.getElementById('notice-title').value = '';
                 document.getElementById('notice-message').value = '';
-            }).catch(error => triggerToast(error.message, 'error'));
+            }).catch(error => triggerToast(error.message, 'error'))
+              .finally(() => setTransactionLoading(false));
         }
 
         function generateBillingReport() {
@@ -1954,7 +2059,7 @@
             openConfirmationModal(title, description, outcomeState === 'Approved' ? "🎛️" : "⚠️", `Execute ${outcomeState}`, btnClass, () => {
                 const textInputObj = document.getElementById('modal-reject-reason-input');
                 const reason = textInputObj ? textInputObj.value.trim() : "Unspecified system validation failure.";
-                fetch(`/api/admin/verify-payment/${billId}`, {
+                return fetch(`/api/admin/verify-payment/${billId}`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
                     body: JSON.stringify({
