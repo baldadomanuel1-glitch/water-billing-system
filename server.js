@@ -34,16 +34,22 @@ app.use(helmet({
 app.use(cors({
   origin(origin, callback) {
     if (!origin) return callback(null, true);
+    const normalizeOrigin = value => String(value || '').trim().replace(/\/+$/, '');
+    const normalizedOrigin = normalizeOrigin(origin);
     const configuredOrigins = String(process.env.ALLOWED_ORIGINS || '')
       .split(',')
-      .map(value => value.trim())
+      .map(normalizeOrigin)
       .filter(Boolean);
     const allowedOrigins = new Set([
       'http://localhost:5000',
       'http://127.0.0.1:5000',
+      'https://hydroflow-water-billing.onrender.com',
+      normalizeOrigin(process.env.PUBLIC_APP_URL),
+      normalizeOrigin(process.env.RENDER_EXTERNAL_URL),
       ...configuredOrigins
     ]);
-    if (allowedOrigins.has(origin)) return callback(null, true);
+    allowedOrigins.delete('');
+    if (allowedOrigins.has(normalizedOrigin)) return callback(null, true);
     return callback(new Error('Origin is not allowed'));
   },
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
