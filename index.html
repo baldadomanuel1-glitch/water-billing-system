@@ -373,10 +373,6 @@
                         </div>
                     </div>
                     <div>
-                        <label class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Account Framework Number</label>
-                        <input id="register-account-number" type="text" required class="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-blue-500 text-sm" placeholder="HF-HOUSE-303">
-                    </div>
-                    <div>
                         <label class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Email System Handle</label>
                         <input id="register-email" type="email" required class="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-blue-500 text-sm" placeholder="user@water.com">
                     </div>
@@ -713,11 +709,15 @@
                             <div><label for="settings-address" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Service Address</label><input id="settings-address" type="text" class="w-full px-3 py-2 border border-slate-300 rounded text-sm"></div>
                         </div>
                         <div class="pt-4 border-t border-slate-100">
-                            <h4 class="text-sm font-bold text-slate-900 mb-3">Security Passphrase Vault Modification</h4>
+                            <h4 class="text-sm font-bold text-slate-900 mb-3">Change or Reset Password</h4>
                             <div class="space-y-3">
                                 <div>
-                                    <label class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">New System Passphrase Token</label>
-                                    <input id="settings-password" type="password" class="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-blue-500 text-sm" placeholder="Leave blank to preserve current credentials">
+                                    <label for="settings-password" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">New Password</label>
+                                    <input id="settings-password" type="password" class="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-blue-500 text-sm" placeholder="Leave blank to keep your current password">
+                                </div>
+                                <div>
+                                    <label for="settings-password-confirm" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Confirm New Password</label>
+                                    <input id="settings-password-confirm" type="password" class="w-full px-3 py-2 border border-slate-300 rounded focus:outline-none focus:border-blue-500 text-sm" placeholder="Re-enter the new password">
                                 </div>
                             </div>
                         </div>
@@ -830,6 +830,7 @@
         let currentUserSessionObj = null;
         let currentActivePaymentSelectionId = null;
         let modalOnConfirmCallback = null;
+        let accountSettingsInitialValues = null;
         const SESSION_STORAGE_KEY = 'hydroflow.auth';
         const ACTIVE_VIEW_STORAGE_KEY = 'hydroflow.activeView';
         let activeLoadingCount = 0;
@@ -861,6 +862,16 @@
                     });
                 }
             }
+        }
+
+        function escapeHtml(value) {
+            return String(value ?? '').replace(/[&<>"']/g, character => ({
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#39;'
+            })[character]);
         }
 
         async function withMinimumLoading(activeOperation, message, minimumDelay = 450, formOrButton = null) {
@@ -929,7 +940,8 @@
                 toast.classList.add('bg-slate-900', 'border-blue-700', 'text-blue-300');
                 icon = 'ℹ️';
             }
-            toast.innerHTML = `<span class="text-base">${icon}</span><span class="font-medium">${message}</span>`;
+            document.getElementById('toast-icon').textContent = icon;
+            document.getElementById('toast-message').textContent = message;
             toast.classList.remove('hidden');
             setTimeout(() => toast.classList.remove('translate-y-2', 'opacity-0'), 5);
             if (toast.timeoutId) clearTimeout(toast.timeoutId);
@@ -969,14 +981,18 @@
                 let result;
                 try {
                     result = modalOnConfirmCallback ? modalOnConfirmCallback() : undefined;
-                } catch (_) {
+                } catch (error) {
+                    triggerToast(error.message || 'The action could not be completed.', 'error');
                     result = Promise.resolve();
                 }
-                Promise.resolve(result).finally(() => {
+                Promise.resolve(result).then(shouldClose => {
+                    if (shouldClose !== false) closeConfirmationModal();
+                }).catch(error => {
+                    triggerToast(error.message || 'The action could not be completed.', 'error');
+                }).finally(() => {
                     setTransactionLoading(false);
                     confirmBtn.disabled = false;
                     confirmBtn.textContent = confirmText;
-                    closeConfirmationModal();
                 });
             };
 
@@ -1046,7 +1062,11 @@
                         headers: { 'Authorization': `Bearer ${authToken}` },
                         cache: 'no-store'
                     });
-                    if (!response.ok) throw new Error('Session expired');
+                    if (!response.ok) {
+                        const error = new Error('Unable to verify session');
+                        error.status = response.status;
+                        throw error;
+                    }
                     const payload = await response.json();
                     currentUserSessionObj = {
                         ...saved.user,
@@ -1059,12 +1079,16 @@
                     evaluateSessionAccessControls(
                         sessionStorage.getItem(ACTIVE_VIEW_STORAGE_KEY) || null
                     );
-                } catch (_) {
-                    clearSession();
+                } catch (error) {
                     authToken = null;
                     currentUserSessionObj = null;
                     switchView('login');
-                    triggerToast('Your session expired. Please log in again.', 'info');
+                    if ([401, 403, 404].includes(error.status)) {
+                        clearSession();
+                        triggerToast('Your session expired. Please log in again.', 'info');
+                    } else {
+                        triggerToast('Unable to verify your session right now. Please try again.', 'error');
+                    }
                 }
             }, 'Restoring dashboard...', 650);
         }
@@ -1160,7 +1184,6 @@
         function handleRegister(e) {
             e.preventDefault();
             const name = document.getElementById('register-name').value.trim();
-            const accountNum = document.getElementById('register-account-number').value.trim();
             const email = document.getElementById('register-email').value.trim();
             const password = document.getElementById('register-password').value;
             const phone = document.getElementById('register-phone').value.trim();
@@ -1186,6 +1209,21 @@
         }
 
         function handleLogout() {
+            if (!authToken || !currentUserSessionObj) {
+                performLogout();
+                return;
+            }
+            openConfirmationModal(
+                'Confirm Logout',
+                'Are you sure you want to log out of your account?',
+                '🚪',
+                'Log Out',
+                'bg-blue-700 hover:bg-blue-800 text-white',
+                performLogout
+            );
+        }
+
+        function performLogout() {
             withMinimumLoading(async () => {
                 authToken = null;
                 currentUserSessionObj = null;
@@ -1227,16 +1265,16 @@
                     return;
                 }
                 list.innerHTML = payload.notifications.map(notification => `
-                    <button type="button" onclick="markNotificationRead(${notification.id})"
+                    <button type="button" onclick="markNotificationRead(${Number(notification.id)})"
                         class="w-full text-left p-4 hover:bg-slate-50 transition ${notification.is_read ? '' : 'bg-blue-50/70'}">
                         <div class="flex items-start justify-between gap-3">
                             <div class="min-w-0">
-                                <p class="font-bold text-sm text-slate-900">${notification.title}</p>
-                                <p class="mt-1 text-xs leading-relaxed text-slate-600">${notification.message}</p>
+                                <p class="font-bold text-sm text-slate-900">${escapeHtml(notification.title)}</p>
+                                <p class="mt-1 text-xs leading-relaxed text-slate-600">${escapeHtml(notification.message)}</p>
                             </div>
                             ${notification.is_read ? '' : '<span class="mt-1 w-2 h-2 shrink-0 rounded-full bg-blue-600"></span>'}
                         </div>
-                        <p class="mt-2 text-[10px] font-medium uppercase tracking-wide text-slate-400">${notification.notification_type}</p>
+                        <p class="mt-2 text-[10px] font-medium uppercase tracking-wide text-slate-400">${escapeHtml(notification.notification_type)}</p>
                     </button>
                 `).join('');
             } catch (error) {
@@ -1255,22 +1293,28 @@
 
         async function markNotificationRead(notificationId) {
             try {
-                await fetch(`/api/notifications/${notificationId}/read`, {
+                const response = await fetch(`/api/notifications/${encodeURIComponent(notificationId)}/read`, {
                     method: 'PATCH',
                     headers: { 'Authorization': `Bearer ${authToken}` }
                 });
+                if (!response.ok) throw new Error('Unable to mark notification as read.');
                 await loadNotifications();
-            } catch (_) {}
+            } catch (error) {
+                triggerToast(error.message, 'error');
+            }
         }
 
         async function markAllNotificationsRead() {
             try {
-                await fetch('/api/notifications/read-all', {
+                const response = await fetch('/api/notifications/read-all', {
                     method: 'PATCH',
                     headers: { 'Authorization': `Bearer ${authToken}` }
                 });
+                if (!response.ok) throw new Error('Unable to mark notifications as read.');
                 await loadNotifications();
-            } catch (_) {}
+            } catch (error) {
+                triggerToast(error.message, 'error');
+            }
         }
 
         function evaluateSessionAccessControls(preferredView = null) {
@@ -1321,13 +1365,25 @@
             document.getElementById('settings-name').value = currentUserSessionObj.name;
             document.getElementById('settings-email').value = currentUserSessionObj.email;
             document.getElementById('settings-password').value = '';
+            document.getElementById('settings-password-confirm').value = '';
+            accountSettingsInitialValues = null;
             fetch('/api/profile', { headers: {'Authorization':`Bearer ${authToken}`} })
                 .then(async response => {
-                    if (!response.ok) return;
+                    if (!response.ok) throw new Error('Unable to load account settings.');
                     const payload = await response.json();
+                    document.getElementById('settings-name').value = payload.user.name || '';
+                    document.getElementById('settings-email').value = payload.user.email || '';
                     document.getElementById('settings-phone').value = payload.user.phone || '';
                     document.getElementById('settings-address').value = payload.user.address || '';
-                }).catch(() => {});
+                    accountSettingsInitialValues = {
+                        name: payload.user.name || '',
+                        email: payload.user.email || '',
+                        phone: payload.user.phone || '',
+                        address: payload.user.address || ''
+                    };
+                }).catch(error => {
+                    triggerToast(error.message || 'Unable to load account settings.', 'error');
+                });
         }
 
         function loadUserProfile() {
@@ -1364,8 +1420,8 @@
 
                     const dynamicSections = payload.terms.map(term => `
                         <div>
-                            <h3 class="font-bold text-slate-900 mb-2">${sectionMap[term.section_key] || term.title}</h3>
-                            <p class="text-sm text-slate-600 leading-relaxed">${term.content}</p>
+                            <h3 class="font-bold text-slate-900 mb-2">${escapeHtml(sectionMap[term.section_key] || term.title)}</h3>
+                            <p class="text-sm text-slate-600 leading-relaxed">${escapeHtml(term.content)}</p>
                         </div>
                     `).join('');
 
@@ -1397,70 +1453,121 @@
 
         function updateAccountConfigurations(e) {
             e.preventDefault();
+            if (!accountSettingsInitialValues) {
+                triggerToast('Account settings are still loading. Please try again.', 'error');
+                return;
+            }
             const name = document.getElementById('settings-name').value.trim();
             const email = document.getElementById('settings-email').value.trim();
             const password = document.getElementById('settings-password').value;
+            const passwordConfirmation = document.getElementById('settings-password-confirm').value;
             const phone = document.getElementById('settings-phone').value.trim();
             const address = document.getElementById('settings-address').value.trim();
-            setTransactionLoading(true, 'Saving profile...', '#form-account-settings');
+            if (!name || !email) {
+                triggerToast('Name and email are required.', 'error');
+                return;
+            }
+            if (password && (password.length < 12 || password.length > 128
+                || !/[a-z]/.test(password) || !/[A-Z]/.test(password)
+                || !/\d/.test(password) || !/[^A-Za-z0-9]/.test(password))) {
+                triggerToast('New password must be 12-128 characters and include uppercase, lowercase, number, and symbol.', 'error');
+                document.getElementById('settings-password').focus();
+                return;
+            }
+            if (password !== passwordConfirmation) {
+                triggerToast('New password and confirmation do not match.', 'error');
+                document.getElementById('settings-password-confirm').focus();
+                return;
+            }
 
-            fetch('/api/profile', {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
-                body: JSON.stringify({ name, email, password, phone, address })
-            }).then(response => response.json().then(payload => ({ response, payload })))
-            .then(({ response, payload }) => {
-                if (!response.ok) throw new Error(payload.error || 'Profile update failed');
+            const changedFields = [];
+            if (name !== accountSettingsInitialValues.name) changedFields.push('name');
+            if (email !== accountSettingsInitialValues.email) changedFields.push('email');
+            if (phone !== accountSettingsInitialValues.phone) changedFields.push('phone number');
+            if (address !== accountSettingsInitialValues.address) changedFields.push('service address');
+            if (password) changedFields.push('password');
+            if (!changedFields.length) {
+                triggerToast('No account changes to save.', 'info');
+                return;
+            }
 
-                const phpUser = payload.user;
-                currentUserSessionObj = {
-                    ...currentUserSessionObj,
-                    id: phpUser.account_number,
-                    name: phpUser.name,
-                    email: phpUser.email,
-                    role: phpUser.role
-                };
-                saveSession();
+            const passwordChanged = Boolean(password);
+            openConfirmationModal(
+                passwordChanged ? 'Confirm Profile and Password Change' : 'Confirm Account Changes',
+                `Save the following changes to your account: ${changedFields.join(', ')}?`,
+                '🔐',
+                'Save Changes',
+                'bg-blue-600 hover:bg-blue-700 text-white',
+                async () => {
+                    setTransactionLoading(true, 'Saving profile...', '#form-account-settings');
+                    try {
+                        const response = await fetch('/api/profile', {
+                            method: 'PUT',
+                            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
+                            body: JSON.stringify({ name, email, password, phone, address })
+                        });
+                        const payload = await response.json();
+                        if (!response.ok) throw new Error(payload.error || 'Profile update failed');
 
-                document.getElementById('user-display').textContent =
-                    `${currentUserSessionObj.name} (${currentUserSessionObj.role.toUpperCase()})`;
-                loadUserProfile();
-                triggerToast("Account credentials synchronized successfully.", "success");
-            }).catch(error => {
-                triggerToast(error.message, "error");
-            }).finally(() => setTransactionLoading(false, 'Processing...', '#form-account-settings'));
+                        const updatedUser = payload.user;
+                        currentUserSessionObj = {
+                            ...currentUserSessionObj,
+                            id: updatedUser.account_number,
+                            name: updatedUser.name,
+                            email: updatedUser.email,
+                            role: updatedUser.role
+                        };
+                        saveSession();
+                        accountSettingsInitialValues = { name, email, phone, address };
+                        document.getElementById('settings-password').value = '';
+                        document.getElementById('settings-password-confirm').value = '';
+                        document.getElementById('user-display').textContent =
+                            `${currentUserSessionObj.name} (${currentUserSessionObj.role.toUpperCase()})`;
+                        loadUserProfile();
+                        triggerToast(passwordChanged
+                            ? 'Account changes and password updated successfully.'
+                            : 'Account changes saved successfully.', 'success');
+                    } catch (error) {
+                        triggerToast(error.message || 'Profile update failed.', 'error');
+                    } finally {
+                        setTransactionLoading(false, 'Processing...', '#form-account-settings');
+                    }
+                }
+            );
+        }
+
+        async function loadClientBills() {
+            const response = await fetch('/api/client/dashboard', {
+                headers: { 'Authorization': `Bearer ${authToken}` }
+            });
+            if (!response.ok) throw new Error('Unable to load client billing data');
+            const data = await response.json();
+            currentUserSessionObj.currRead = Number((data.meter || {}).current_reading || 0);
+            localMasterBillsArray = data.bills.map(bill => ({
+                id: String(bill.id),
+                billNumber: bill.bill_number,
+                userId: currentUserSessionObj.id,
+                cycle: bill.billing_month,
+                prevRead: Number(bill.previous_reading),
+                currRead: Number(bill.current_reading),
+                consumption: Number(bill.consumption),
+                totalAmount: Number(bill.total_amount),
+                dueDate: bill.due_date,
+                status: mapBillStatus(bill.status),
+                paymentProofPhoto: bill.proof_data,
+                depositorName: bill.depositor_name,
+                paymentMethod: bill.payment_method,
+                accountDetails: bill.account_details,
+                rejectionReason: bill.rejection_reason || bill.notes
+            }));
         }
 
         function renderClientDashboard() {
-            fetch('/api/client/dashboard', {
-                headers: { 'Authorization': `Bearer ${authToken}` }
-            }).then(async response => {
-                if (!response.ok) throw new Error('Unable to load PostgreSQL dashboard');
-                const data = await response.json();
-                const meter = data.meter || {};
-                currentUserSessionObj.currRead = Number(meter.current_reading || 0);
-                localMasterBillsArray = data.bills.map(bill => ({
-                    id: String(bill.id),
-                    billNumber: bill.bill_number,
-                    userId: currentUserSessionObj.id,
-                    cycle: bill.billing_month,
-                    prevRead: Number(bill.previous_reading),
-                    currRead: Number(bill.current_reading),
-                    consumption: Number(bill.consumption),
-                    totalAmount: Number(bill.total_amount),
-                    dueDate: bill.due_date,
-                    status: mapBillStatus(bill.status),
-                    paymentProofPhoto: bill.proof_data,
-                    depositorName: bill.depositor_name,
-                    paymentMethod: bill.payment_method,
-                    accountDetails: bill.account_details,
-                    rejectionReason: bill.rejection_reason
-                }));
-            }).catch(error => triggerToast(error.message, 'error'))
-              .finally(() => {
-                  renderClientDashboardRows();
-                  updateClientSummaryCards();
-              });
+            loadClientBills().catch(error => triggerToast(error.message, 'error'))
+                .finally(() => {
+                    renderClientDashboardRows();
+                    updateClientSummaryCards();
+                });
         }
 
         function updateClientSummaryCards() {
@@ -1486,7 +1593,8 @@
                 pending_admin_approval: 'Pending Admin Approval',
                 pending_verification: 'Pending Verification',
                 approved: 'Approved',
-                rejected: 'Rejected'
+                rejected: 'Rejected',
+                cancelled: 'Cancelled'
             };
             return statusMap[status] || status;
         }
@@ -1536,11 +1644,11 @@
                 }
 
                 tr.innerHTML = `
-                    <td class="p-4 font-bold text-slate-900">${bill.cycle}</td>
+                    <td class="p-4 font-bold text-slate-900">${escapeHtml(bill.cycle)}</td>
                     <td class="p-4 font-mono">${bill.consumption} m³ <span class="text-slate-400 text-xs">(${bill.prevRead}→${bill.currRead})</span></td>
                     <td class="p-4 font-bold text-slate-900">₱${bill.totalAmount.toFixed(2)}</td>
-                    <td class="p-4 text-slate-500 font-mono text-xs">${bill.dueDate}</td>
-                    <td class="p-4"><span class="px-2.5 py-1 text-xs font-semibold rounded-full border ${statusBadgeColor}">${bill.status}</span></td>
+                    <td class="p-4 text-slate-500 font-mono text-xs">${escapeHtml(bill.dueDate)}</td>
+                    <td class="p-4"><span class="px-2.5 py-1 text-xs font-semibold rounded-full border ${statusBadgeColor}">${escapeHtml(bill.status)}</span></td>
                     <td class="p-4 text-center">${actionButtonHtml}</td>
                 `;
                 container.appendChild(tr);
@@ -1615,18 +1723,15 @@
                 customMetadata += ` | Bank: ${document.getElementById('pay-meta-bank').value.trim()}`;
             }
 
-            if (proofFile) {
-                const reader = new FileReader();
-                reader.onload = function(event) {
-                    finalizePaymentExecutionData(currentActivePaymentSelectionId, depositor, method, customMetadata, event.target.result);
-                };
-                reader.readAsDataURL(proofFile);
-            } else {
-                finalizePaymentExecutionData(currentActivePaymentSelectionId, depositor, method, customMetadata, null);
+            const billId = currentActivePaymentSelectionId;
+            if (!proofFile) {
+                triggerToast('A payment proof image is required.', 'error');
+                return;
             }
+            finalizePaymentExecutionData(billId, depositor, method, customMetadata);
         }
 
-        function finalizePaymentExecutionData(billId, depositor, method, metadata, base64ProofImage) {
+        function finalizePaymentExecutionData(billId, depositor, method, metadata) {
             const proofFile = document.getElementById('client-proof-input').files[0];
             if (!proofFile) {
                 triggerToast("A payment proof image is required.", "error");
@@ -1653,12 +1758,21 @@
               .finally(() => setTransactionLoading(false, 'Processing...', '#payment-active-form'));
         }
 
-        function renderClientHistory() {
+        async function renderClientHistory() {
             const container = document.getElementById('table-client-history-bills');
+            container.innerHTML = '<tr><td colspan="7" class="p-8 text-center text-slate-400">Loading billing history...</td></tr>';
+            try {
+                await loadClientBills();
+            } catch (error) {
+                triggerToast(error.message, 'error');
+                container.innerHTML = '<tr><td colspan="7" class="p-8 text-center text-red-600">Unable to load billing history.</td></tr>';
+                return;
+            }
             container.innerHTML = '';
 
-            const historicalBills = localMasterBillsArray.filter(b => 
-                b.userId === currentUserSessionObj.id && (b.status === 'Approved' || b.status === 'Rejected')
+            const historicalBills = localMasterBillsArray.filter(b =>
+                b.userId === currentUserSessionObj.id
+                    && ['Approved', 'Rejected', 'Cancelled'].includes(b.status)
             );
 
             if (historicalBills.length === 0) {
@@ -1682,16 +1796,18 @@
                     auditBadgeHtml = `
                         <div class="space-y-1">
                             <span class="px-2.5 py-0.5 text-xs font-bold rounded-full bg-rose-100 text-rose-800 border border-rose-200">Rejected Log</span>
-                            <p class="text-xs text-red-700 bg-red-50 p-1 rounded max-w-xs font-sans"><strong>Problem:</strong> ${bill.rejectionReason || 'No details provided'}</p>
+                            <p class="text-xs text-red-700 bg-red-50 p-1 rounded max-w-xs font-sans"><strong>Problem:</strong> ${escapeHtml(bill.rejectionReason || 'No details provided')}</p>
                         </div>
                     `;
+                } else if (bill.status === 'Cancelled') {
+                    auditBadgeHtml = '<span class="px-2.5 py-0.5 text-xs font-bold rounded-full bg-slate-100 text-slate-700 border border-slate-200">Cancelled</span>';
                 }
 
                 tr.innerHTML = `
-                    <td class="p-4 font-bold text-slate-900">${bill.cycle}</td>
+                    <td class="p-4 font-bold text-slate-900">${escapeHtml(bill.cycle)}</td>
                     <td class="p-4 font-mono text-slate-600">${bill.consumption} m³</td>
                     <td class="p-4 font-mono ${amountColor}">₱${bill.totalAmount.toFixed(2)}</td>
-                    <td class="p-4 text-slate-500 text-xs">${bill.paymentMethod || 'Field Metric Vector'}</td>
+                    <td class="p-4 text-slate-500 text-xs">${escapeHtml(bill.paymentMethod || 'Field Metric Vector')}</td>
                     <td class="p-4">${bill.paymentProofPhoto ? proofAssetHtml : '<span class="text-slate-400 italic text-xs">No Proof</span>'}</td>
                     <td class="p-4">${auditBadgeHtml}</td>
                     <td class="p-4">${bill.status === 'Approved'
@@ -1764,6 +1880,7 @@
                 reader.onload = function(event) {
                     finalizeFieldMeterEntrySubmission(foundClient, rawVolumeVal, dueDate, event.target.result);
                 };
+                reader.onerror = () => triggerToast('Unable to read the meter photo. Please choose another image.', 'error');
                 reader.readAsDataURL(photoFile);
             } else {
                 finalizeFieldMeterEntrySubmission(foundClient, rawVolumeVal, dueDate, null);
@@ -1818,18 +1935,18 @@
                 if (status === 'Rejected' && bill.rejection_reason) {
                     errorSnippet = `
                         <div class="mt-1 text-xs text-red-700 bg-red-50 p-2 rounded border border-red-100 max-w-xs">
-                            <strong>System Feedback:</strong> ${bill.rejection_reason}
+                            <strong>System Feedback:</strong> ${escapeHtml(bill.rejection_reason)}
                         </div>
                     `;
                 }
 
                 tr.innerHTML = `
                     <td class="p-4 font-bold text-slate-900">
-                        ${bill.name}
-                        <br><span class="text-xs text-slate-400 font-mono font-normal">${bill.account_number}</span>
+                        ${escapeHtml(bill.name)}
+                        <br><span class="text-xs text-slate-400 font-mono font-normal">${escapeHtml(bill.account_number)}</span>
                         ${errorSnippet}
                     </td>
-                    <td class="p-4 text-slate-700 font-medium">${bill.billing_month}</td>
+                    <td class="p-4 text-slate-700 font-medium">${escapeHtml(bill.billing_month)}</td>
                     <td class="p-4 font-mono text-slate-600">${bill.previous_reading} m³</td>
                     <td class="p-4 font-mono text-slate-900 font-semibold">${bill.current_reading} m³</td>
                     <td class="p-4 font-mono font-bold text-blue-700">${bill.consumption} m³</td>
@@ -1861,12 +1978,12 @@
             const form = document.createElement('div');
             form.className = 'grid grid-cols-1 sm:grid-cols-2 gap-3';
             form.innerHTML = `
-                <input id="new-account-name" type="text" placeholder="Full name" class="px-3 py-2 border rounded text-sm">
-                <input id="new-account-email" type="email" placeholder="Email address" class="px-3 py-2 border rounded text-sm">
+                <input id="new-account-name" type="text" required placeholder="Full name" class="px-3 py-2 border rounded text-sm">
+                <input id="new-account-email" type="email" required placeholder="Email address" class="px-3 py-2 border rounded text-sm">
                 <input id="new-account-phone" type="tel" placeholder="Phone" class="px-3 py-2 border rounded text-sm">
                 <input id="new-account-address" type="text" placeholder="Service address" class="px-3 py-2 border rounded text-sm">
                 <select id="new-account-role" class="px-3 py-2 border rounded text-sm"><option value="client">Client</option><option value="checker">Meter Checker</option></select>
-                <input id="new-account-password" type="password" value="Welcome123!" class="px-3 py-2 border rounded text-sm">`;
+                <input id="new-account-password" type="password" required autocomplete="new-password" placeholder="Temporary password (12+ characters)" class="px-3 py-2 border rounded text-sm">`;
             openConfirmationModal(
                 'Create Account',
                 'Create a customer or meter checker account with a temporary password.',
@@ -1874,13 +1991,29 @@
                 'Create',
                 'bg-blue-600 hover:bg-blue-700 text-white',
                 () => {
+                    const name = document.getElementById('new-account-name');
+                    const email = document.getElementById('new-account-email');
+                    const password = document.getElementById('new-account-password');
+                    if (!name.value.trim()) {
+                        triggerToast('Account name is required.', 'error');
+                        name.focus();
+                        return false;
+                    }
+                    if (!email.reportValidity()) return false;
+                    if (password.value.length < 12 || password.value.length > 128
+                        || !/[a-z]/.test(password.value) || !/[A-Z]/.test(password.value)
+                        || !/\d/.test(password.value) || !/[^A-Za-z0-9]/.test(password.value)) {
+                        triggerToast('Temporary password must be 12-128 characters and include uppercase, lowercase, number, and symbol.', 'error');
+                        password.focus();
+                        return false;
+                    }
                     const payload = {
-                        name: document.getElementById('new-account-name').value.trim(),
-                        email: document.getElementById('new-account-email').value.trim(),
+                        name: name.value.trim(),
+                        email: email.value.trim(),
                         phone: document.getElementById('new-account-phone').value.trim(),
                         address: document.getElementById('new-account-address').value.trim(),
                         role: document.getElementById('new-account-role').value,
-                        password: document.getElementById('new-account-password').value
+                        password: password.value
                     };
                     return fetch('/api/admin/accounts', {
                         method: 'POST',
@@ -1898,30 +2031,79 @@
         }
 
         function renderAdminAccounts() {
-            fetch('/api/admin/clients', { headers: {'Authorization':`Bearer ${authToken}`} })
+            fetch('/api/admin/accounts', { headers: {'Authorization':`Bearer ${authToken}`} })
                 .then(async response => {
                     if (!response.ok) throw new Error('Unable to load accounts');
                     const accounts = await response.json();
                     const search = (document.getElementById('account-search')?.value || '').toLowerCase();
                     const filtered = accounts.filter(account =>
-                        `${account.name} ${account.email} ${account.account_number}`.toLowerCase().includes(search)
+                        `${account.name} ${account.email} ${account.account_number} ${account.role}`.toLowerCase().includes(search)
                     );
                     const container = document.getElementById('table-admin-accounts');
                     container.innerHTML = filtered.length ? '' : '<tr><td colspan="6" class="p-8 text-center text-slate-400">No accounts found.</td></tr>';
                     filtered.forEach(account => {
                         const tr = document.createElement('tr');
-                        tr.innerHTML = `
-                            <td class="p-4"><strong>${account.name}</strong><br><span class="text-xs text-slate-500 font-mono">${account.account_number}</span></td>
-                            <td class="p-4">${account.email}<br><span class="text-xs text-slate-500">${account.phone || 'No phone'}</span></td>
-                            <td class="p-4 text-slate-600">${account.address || 'No address'}</td>
-                            <td class="p-4 font-mono">${account.current_reading || 0} m³</td>
-                            <td class="p-4"><span class="px-2 py-1 rounded-full text-xs font-bold ${account.status === 'active' ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}">${account.status || 'active'}</span></td>
-                            <td class="p-4 text-center">
-                                <div class="flex flex-wrap justify-center gap-1.5">
-                                    <button onclick="setAccountStatus(${account.id}, '${account.status === 'suspended' ? 'active' : 'suspended'}')" class="px-3 py-1.5 border rounded text-xs font-bold ${account.status === 'suspended' ? 'text-emerald-700' : 'text-red-700'}">${account.status === 'suspended' ? 'Reactivate' : 'Suspend'}</button>
-                                    <button onclick="confirmDeleteAccount(${account.id}, ${JSON.stringify(account.name).replace(/</g, '\\u003c')})" class="px-3 py-1.5 border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 rounded text-xs font-bold">Delete</button>
-                                </div>
-                            </td>`;
+                        const identity = tr.insertCell();
+                        identity.className = 'p-4';
+                        const accountName = document.createElement('strong');
+                        accountName.textContent = account.name;
+                        const accountNumber = document.createElement('span');
+                        accountNumber.className = 'text-xs text-slate-500 font-mono';
+                        accountNumber.textContent = account.account_number;
+                        const accountRole = document.createElement('span');
+                        accountRole.className = 'ml-2 text-[10px] uppercase tracking-wide text-slate-400';
+                        accountRole.textContent = account.role;
+                        identity.append(accountName, document.createElement('br'), accountNumber, accountRole);
+
+                        const contact = tr.insertCell();
+                        contact.className = 'p-4';
+                        const email = document.createElement('span');
+                        email.textContent = account.email;
+                        const phone = document.createElement('span');
+                        phone.className = 'text-xs text-slate-500';
+                        phone.textContent = account.phone || 'No phone';
+                        contact.append(email, document.createElement('br'), phone);
+
+                        const address = tr.insertCell();
+                        address.className = 'p-4 text-slate-600';
+                        address.textContent = account.address || 'No address';
+
+                        const reading = tr.insertCell();
+                        reading.className = 'p-4 font-mono';
+                        reading.textContent = account.current_reading == null
+                            ? '—'
+                            : `${account.current_reading} m³`;
+
+                        const statusCell = tr.insertCell();
+                        statusCell.className = 'p-4';
+                        const status = document.createElement('span');
+                        status.className = `px-2 py-1 rounded-full text-xs font-bold ${
+                            account.status === 'active'
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : 'bg-red-100 text-red-700'
+                        }`;
+                        status.textContent = account.status || 'active';
+                        statusCell.appendChild(status);
+
+                        const actions = tr.insertCell();
+                        actions.className = 'p-4 text-center';
+                        const actionGroup = document.createElement('div');
+                        actionGroup.className = 'flex flex-wrap justify-center gap-1.5';
+                        const nextStatus = account.status === 'suspended' ? 'active' : 'suspended';
+                        const statusButton = document.createElement('button');
+                        statusButton.type = 'button';
+                        statusButton.className = `px-3 py-1.5 border rounded text-xs font-bold ${
+                            nextStatus === 'active' ? 'text-emerald-700' : 'text-red-700'
+                        }`;
+                        statusButton.textContent = nextStatus === 'active' ? 'Reactivate' : 'Suspend';
+                        statusButton.addEventListener('click', () => setAccountStatus(account.id, nextStatus));
+                        const deleteButton = document.createElement('button');
+                        deleteButton.type = 'button';
+                        deleteButton.className = 'px-3 py-1.5 border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 rounded text-xs font-bold';
+                        deleteButton.textContent = 'Delete';
+                        deleteButton.addEventListener('click', () => confirmDeleteAccount(account.id, account.name));
+                        actionGroup.append(statusButton, deleteButton);
+                        actions.appendChild(actionGroup);
                         container.appendChild(tr);
                     });
                 }).catch(error => triggerToast(error.message, 'error'));
@@ -1997,12 +2179,18 @@
         }
 
         function publishServiceNotice() {
+            const endsAtValue = document.getElementById('notice-ends').value;
+            const parsedEndsAt = endsAtValue ? new Date(endsAtValue) : null;
+            if (parsedEndsAt && !Number.isFinite(parsedEndsAt.getTime())) {
+                triggerToast('Enter a valid notice end date and time.', 'error');
+                return;
+            }
             const payload = {
                 title: document.getElementById('notice-title').value.trim(),
                 message: document.getElementById('notice-message').value.trim(),
                 noticeType: document.getElementById('notice-type').value,
                 targetRole: document.getElementById('notice-audience').value,
-                endsAt: document.getElementById('notice-ends').value || null
+                endsAt: parsedEndsAt ? parsedEndsAt.toISOString() : null
             };
             setTransactionLoading(true, 'Publishing notice...');
             fetch('/api/admin/notices', {
@@ -2030,14 +2218,18 @@
                 const report = await response.json();
                 const bills = report.bills || [];
                 const csvRows = [['Bill','Account','Customer','Cycle','Consumption','Amount','Status','Due Date'], ...bills.map(b => [b.bill_number,b.account_number,b.name,b.billing_month,b.consumption,b.total_amount,b.status,b.due_date])];
-                const csv = csvRows.map(row => row.map(value => `"${String(value ?? '').replace(/"/g,'""')}"`).join(',')).join('\n');
+                const csv = csvRows.map(row => row.map(value => {
+                    const cell = String(value ?? '');
+                    const safeCell = /^[\t\r ]*[=+\-@]/.test(cell) ? `'${cell}` : cell;
+                    return `"${safeCell.replace(/"/g, '""')}"`;
+                }).join(',')).join('\n');
                 const blob = new Blob([csv], {type:'text/csv;charset=utf-8'});
                 const url = URL.createObjectURL(blob);
                 const link = document.createElement('a');
                 link.href = url;
                 link.download = `hydroflow-billing-report-${from || 'all'}-${to || 'all'}.csv`;
                 link.click();
-                URL.revokeObjectURL(url);
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
                 const total = bills.reduce((sum,b) => sum + Number(b.total_amount || 0),0);
                 document.getElementById('report-summary').innerHTML = `
                     <div class="metric-card p-3"><p class="text-xs text-slate-500">Records</p><strong>${bills.length}</strong></div>
@@ -2069,7 +2261,7 @@
                     depositorName: bill.depositor_name,
                     paymentMethod: bill.payment_method,
                     accountDetails: bill.account_details,
-                    rejectionReason: bill.rejection_reason
+                    rejectionReason: bill.rejection_reason || bill.notes
                 }));
                 renderAdminVerificationQueueRows();
             }).catch(error => triggerToast(error.message, 'error'));
@@ -2124,7 +2316,7 @@
                     `;
                 } else if (isPaymentVerification) {
                     paymentProofLink = `<button onclick="previewImageFrame('${bill.paymentProofPhoto}', 'Remittance Asset')" class="text-indigo-600 font-semibold hover:underline text-xs">Verify Remittance</button>`;
-                    remInfo = `<div class="max-w-[180px] truncate font-mono text-xs text-slate-600" title="${bill.accountDetails}">${bill.depositorName}<br>${bill.accountDetails}</div>`;
+                    remInfo = `<div class="max-w-[180px] truncate font-mono text-xs text-slate-600" title="${escapeHtml(bill.accountDetails)}">${escapeHtml(bill.depositorName)}<br>${escapeHtml(bill.accountDetails)}</div>`;
                     actionsHtml = `
                         <div class="flex justify-center space-x-1">
                             <button onclick="executeAdminResolutionGate('${bill.id}', 'Approved')" class="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded transition shadow-sm">Approve Settle</button>
@@ -2134,11 +2326,11 @@
                 }
 
                 tr.innerHTML = `
-                    <td class="p-4 font-bold text-slate-900">${bill.userName}<br><span class="text-xs text-slate-400 font-mono font-normal">${bill.userId}</span></td>
-                    <td class="p-4 text-xs font-bold text-slate-700">${bill.cycle}</td>
+                    <td class="p-4 font-bold text-slate-900">${escapeHtml(bill.userName)}<br><span class="text-xs text-slate-400 font-mono font-normal">${escapeHtml(bill.userId)}</span></td>
+                    <td class="p-4 text-xs font-bold text-slate-700">${escapeHtml(bill.cycle)}</td>
                     <td class="p-4 font-mono text-xs">${bill.consumption} m³</td>
                     <td class="p-4 font-bold text-slate-900">₱${bill.totalAmount.toFixed(2)}</td>
-                    <td class="p-4 text-xs font-mono text-slate-500">${bill.dueDate}</td>
+                    <td class="p-4 text-xs font-mono text-slate-500">${escapeHtml(bill.dueDate)}</td>
                     <td class="p-4">${meterProofLink}</td>
                     <td class="p-4">${remInfo}</td>
                     <td class="p-4">${paymentProofLink}</td>
@@ -2219,7 +2411,7 @@
                     paymentMethod: bill.payment_method,
                     depositorName: bill.depositor_name,
                     accountDetails: bill.account_details,
-                    rejectionReason: bill.rejection_reason,
+                    rejectionReason: bill.rejection_reason || bill.notes,
                     paymentProofPhoto: bill.proof_data,
                     proofPhoto: bill.meter_proof_data,
                     status: mapBillStatus(bill.status)
@@ -2232,18 +2424,21 @@
                 let detailsColumnHtml = "";
                 if (billView.status === "Approved") {
                     auditBadgeHtml = `<span class="px-2.5 py-0.5 text-xs font-bold rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800">Approved Ledger</span>`;
-                    detailsColumnHtml = `<div class="text-xs text-slate-500 font-mono truncate max-w-[200px]" title="${billView.accountDetails}">${billView.accountDetails || 'N/A'}</div>`;
+                    detailsColumnHtml = `<div class="text-xs text-slate-500 font-mono truncate max-w-[200px]" title="${escapeHtml(billView.accountDetails)}">${escapeHtml(billView.accountDetails || 'N/A')}</div>`;
+                } else if (billView.status === 'Cancelled') {
+                    auditBadgeHtml = '<span class="px-2.5 py-0.5 text-xs font-bold rounded-full bg-slate-100 text-slate-700 border border-slate-200">Cancelled</span>';
+                    detailsColumnHtml = `<div class="text-xs text-slate-600 max-w-[250px]"><strong>Reason:</strong> ${escapeHtml(billView.rejectionReason || 'No details provided')}</div>`;
                 } else {
                     auditBadgeHtml = `<span class="px-2.5 py-0.5 text-xs font-bold rounded-full bg-red-950 text-red-400 border border-red-800">Rejected Log</span>`;
-                    detailsColumnHtml = `<div class="text-xs bg-red-50 text-red-700 p-1.5 rounded border border-red-100 max-w-[250px]" title="${billView.rejectionReason}"><strong>Problem:</strong> ${billView.rejectionReason}</div>`;
+                    detailsColumnHtml = `<div class="text-xs bg-red-50 text-red-700 p-1.5 rounded border border-red-100 max-w-[250px]" title="${escapeHtml(billView.rejectionReason)}"><strong>Problem:</strong> ${escapeHtml(billView.rejectionReason)}</div>`;
                 }
                 tr.innerHTML = `
-                    <td class="p-4 font-bold text-slate-900">${billView.userName}<br><span class="text-xs text-slate-400 font-mono">${billView.userId}</span></td>
-                    <td class="p-4 text-xs font-semibold">${billView.cycle}</td>
+                    <td class="p-4 font-bold text-slate-900">${escapeHtml(billView.userName)}<br><span class="text-xs text-slate-400 font-mono">${escapeHtml(billView.userId)}</span></td>
+                    <td class="p-4 text-xs font-semibold">${escapeHtml(billView.cycle)}</td>
                     <td class="p-4 font-mono text-xs">${billView.consumption} m³</td>
                     <td class="p-4 font-mono font-bold text-slate-900">₱${billView.totalAmount.toFixed(2)}</td>
-                    <td class="p-4 text-xs font-medium text-slate-600">${billView.paymentMethod || 'Field Entry'}</td>
-                    <td class="p-4 text-xs text-slate-700">${billView.depositorName || 'N/A'}</td>
+                    <td class="p-4 text-xs font-medium text-slate-600">${escapeHtml(billView.paymentMethod || 'Field Entry')}</td>
+                    <td class="p-4 text-xs text-slate-700">${escapeHtml(billView.depositorName || 'N/A')}</td>
                     <td class="p-4">${detailsColumnHtml}</td>
                     <td class="p-4 space-y-1">
                         <button onclick="previewImageFrame('${billView.proofPhoto || ''}', 'Meter Reading Proof Asset')" class="text-blue-600 text-xs font-semibold hover:underline block">Meter Proof</button>
@@ -2256,23 +2451,29 @@
             }).catch(error => triggerToast(error.message, 'error'));
         }
         function downloadReceipt(billId) {
+            const receiptWindow = window.open('', '_blank', 'width=800,height=700');
+            if (!receiptWindow) {
+                triggerToast('Allow pop-ups to open the receipt.', 'error');
+                return;
+            }
             fetch(`/api/client/receipt/${billId}`, {
                 headers: { 'Authorization': `Bearer ${authToken}` }
             }).then(async response => {
                 const payload = await response.json();
                 if (!response.ok) throw new Error(payload.error || 'Receipt unavailable');
                 const receipt = payload.receipt;
-                const receiptWindow = window.open('', '_blank', 'width=800,height=700');
-                if (!receiptWindow) throw new Error('Allow pop-ups to open the receipt');
                 receiptWindow.document.write(`
                     <html><head><title>HydroFlow Payment Receipt</title>
                     <style>body{font-family:Arial,sans-serif;color:#0f172a;padding:40px} .box{max-width:680px;margin:auto;border:1px solid #cbd5e1;padding:32px;border-radius:12px}.head{border-bottom:2px solid #0f172a;padding-bottom:16px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:24px}.total{font-size:28px;font-weight:bold;color:#047857}.foot{margin-top:32px;border-top:1px solid #e2e8f0;padding-top:16px;color:#64748b;font-size:12px}@media print{button{display:none}}</style></head>
                     <body><div class="box"><div class="head"><h1>HydroFlow Payment Receipt</h1><p>Official settlement record</p></div>
-                    <div class="grid"><div><strong>Receipt</strong><br>TX-${String(receipt.transaction_id || receipt.id).padStart(6,'0')}</div><div><strong>Bill</strong><br>${receipt.bill_number || '-'}</div><div><strong>Account</strong><br>${receipt.account_number}</div><div><strong>Customer</strong><br>${receipt.name}</div><div><strong>Billing Cycle</strong><br>${receipt.billing_month || '-'}</div><div><strong>Consumption</strong><br>${receipt.consumption} m³</div><div><strong>Payment Method</strong><br>${receipt.payment_method || '-'}</div><div><strong>Status</strong><br>APPROVED</div></div>
+                    <div class="grid"><div><strong>Receipt</strong><br>TX-${escapeHtml(String(receipt.transaction_id || receipt.id).padStart(6,'0'))}</div><div><strong>Bill</strong><br>${escapeHtml(receipt.bill_number || '-')}</div><div><strong>Account</strong><br>${escapeHtml(receipt.account_number)}</div><div><strong>Customer</strong><br>${escapeHtml(receipt.name)}</div><div><strong>Billing Cycle</strong><br>${escapeHtml(receipt.billing_month || '-')}</div><div><strong>Consumption</strong><br>${escapeHtml(receipt.consumption)} m³</div><div><strong>Payment Method</strong><br>${escapeHtml(receipt.payment_method || '-')}</div><div><strong>Status</strong><br>APPROVED</div></div>
                     <p class="total">₱${Number(receipt.total_amount).toFixed(2)}</p><div class="foot">Issued: ${new Date().toLocaleString()}<br>HydroFlow Water Billing System</div><button onclick="window.print()">Print Receipt</button></div></body></html>
                 `);
                 receiptWindow.document.close();
-            }).catch(error => triggerToast(error.message, 'error'));
+            }).catch(error => {
+                receiptWindow.close();
+                triggerToast(error.message, 'error');
+            });
         }
 
         function previewImageFrame(srcString, contextTitle) {

@@ -25,4 +25,4 @@ Database tables are created automatically on startup.
 4. Open the generated `*.onrender.com` URL.
 5. Set a strong `JWT_SECRET` and `ADMIN_PASSWORD` in the Render environment if needed.
 
-The app uses PostgreSQL for users, meters, bills, payment proofs, privacy terms, and verification status. Browser local storage and session storage are not used.
+The app uses PostgreSQL for users, meters, bills, payment proofs, privacy terms, and verification status. The browser session storage holds the short-lived authentication token and the active dashboard view; billing and account records are stored in PostgreSQL.

@@ -64,7 +64,7 @@ app.use(cors({
 }));
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: false, limit: '100kb' }));
-app.use(express.static(__dirname, { index: 'index.html' }));
+app.get('/', (_req, res) => res.sendFile(path.join(__dirname, 'index.html')));
 app.use('/assets', express.static(path.join(__dirname, 'assets')));
 
 const apiLimiter = rateLimit({
@@ -123,6 +123,12 @@ function isValidEmail(value) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(value) && value.length <= 254;
 }
 
+function isValidDateOnly(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
 function isValidPassword(value) {
   return typeof value === 'string'
     && value.length >= 12
@@ -146,7 +152,6 @@ function isValidImageDataUrl(value) {
 }
 
 async function initializeDatabase() {
-  await pool.query('DROP TABLE IF EXISTS payment_sessions CASCADE');
   await pool.query(`
     CREATE TABLE IF NOT EXISTS users (
       id SERIAL PRIMARY KEY,
@@ -158,6 +163,7 @@ async function initializeDatabase() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
   `);
+  await pool.query('ALTER TABLE users ALTER COLUMN email TYPE VARCHAR(254)');
   await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS phone VARCHAR(30)`);
   await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS address TEXT`);
   await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active'`);
@@ -489,7 +495,7 @@ app.post('/api/auth/register', async (req, res) => {
     const existing = await client.query('SELECT id FROM users WHERE email = $1', [email]);
     if (existing.rows.length) return res.status(409).json({ error: 'This email is already registered' });
 
-    const accountNumber = `HF-${Math.floor(100000 + Math.random() * 900000)}`;
+    const accountNumber = `HF-${crypto.randomInt(100000, 1000000)}`;
     const passwordHash = await bcrypt.hash(password, 12);
     await client.query('BEGIN');
     const result = await client.query(
@@ -507,6 +513,9 @@ app.post('/api/auth/register', async (req, res) => {
     res.status(201).json({ token, role: user.role, name: user.name, account_number: user.account_number });
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
+    if (err && err.code === '23505') {
+      return res.status(409).json({ error: 'An account with these details already exists. Please try again.' });
+    }
     res.status(500).json({ error: 'Registration failed' });
   } finally {
     client.release();
@@ -577,6 +586,10 @@ app.get('/api/client/dashboard', authenticateToken, requireRole('client'), async
 });
 
 app.post('/api/client/pay/:billId', authenticateToken, requireRole('client'), upload.single('proof'), async (req, res) => {
+  const billId = Number(req.params.billId);
+  if (!Number.isInteger(billId) || billId <= 0) {
+    return res.status(400).json({ error: 'Invalid bill identifier' });
+  }
   if (!req.file) return res.status(400).json({ error: 'Payment proof image is required' });
   const jpeg = req.file.buffer.length >= 3
     && req.file.buffer[0] === 0xff && req.file.buffer[1] === 0xd8 && req.file.buffer[2] === 0xff;
@@ -589,7 +602,7 @@ app.post('/api/client/pay/:billId', authenticateToken, requireRole('client'), up
     await client.query('BEGIN');
     const bill = await client.query(
       'SELECT id, total_amount FROM bills WHERE id = $1 AND user_id = $2 AND status IN ($3, $4, $5) FOR UPDATE',
-      [req.params.billId, req.user.id, 'unpaid', 'pending_payment', 'rejected']
+      [billId, req.user.id, 'unpaid', 'pending_payment', 'rejected']
     );
     if (!bill.rows.length) {
       await client.query('ROLLBACK');
@@ -598,17 +611,22 @@ app.post('/api/client/pay/:billId', authenticateToken, requireRole('client'), up
     const depositorName = cleanText(req.body.depositorName || req.user.name, 100);
     const paymentMethod = cleanText(req.body.paymentMethod, 50);
     const accountDetails = cleanText(req.body.accountDetails, 300);
+    if (!depositorName || !['Digital Wallet (GCash)', 'Online Banking Secure Gateway'].includes(paymentMethod)
+      || !accountDetails) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Depositor name, payment method, and transaction details are required' });
+    }
     await client.query(
       `UPDATE bills SET status = 'pending_verification', proof_data = $1,
        depositor_name = $2, payment_method = $3, account_details = $4, rejection_reason = NULL
        WHERE id = $5`,
-      [proofData, depositorName, paymentMethod, accountDetails, req.params.billId]
+      [proofData, depositorName, paymentMethod, accountDetails, billId]
     );
     await client.query(
       `INSERT INTO payment_transactions
        (bill_id, user_id, amount, payment_method, depositor_name, account_details, proof_data, status)
        VALUES ($1,$2,$3,$4,$5,$6,$7,'pending')`,
-      [req.params.billId, req.user.id, bill.rows[0].total_amount, paymentMethod, depositorName, accountDetails, proofData]
+      [billId, req.user.id, bill.rows[0].total_amount, paymentMethod, depositorName, accountDetails, proofData]
     );
     await client.query('COMMIT');
     res.json({ success: true });
@@ -621,6 +639,10 @@ app.post('/api/client/pay/:billId', authenticateToken, requireRole('client'), up
 });
 
 app.get('/api/client/receipt/:billId', authenticateToken, requireRole('client'), async (req, res) => {
+  const billId = Number(req.params.billId);
+  if (!Number.isInteger(billId) || billId <= 0) {
+    return res.status(400).json({ error: 'Invalid bill identifier' });
+  }
   const result = await pool.query(`
     SELECT b.*, u.name, u.account_number,
            pt.id AS transaction_id, pt.created_at AS payment_submitted_at
@@ -630,7 +652,7 @@ app.get('/api/client/receipt/:billId', authenticateToken, requireRole('client'),
     WHERE b.id = $1 AND b.user_id = $2 AND b.status = 'approved'
     ORDER BY pt.id DESC
     LIMIT 1
-  `, [req.params.billId, req.user.id]);
+  `, [billId, req.user.id]);
   if (!result.rows.length) return res.status(404).json({ error: 'Approved receipt not found' });
   res.json({ receipt: result.rows[0] });
 });
@@ -638,7 +660,7 @@ app.get('/api/client/receipt/:billId', authenticateToken, requireRole('client'),
 app.get('/api/admin/metrics', authenticateToken, requireRole('admin'), async (_req, res) => {
   const revenue = await pool.query("SELECT COALESCE(SUM(total_amount),0) AS total FROM bills WHERE status = 'approved'");
   const unpaid = await pool.query("SELECT COUNT(*) AS count FROM bills WHERE status IN ('unpaid','pending_payment','pending_verification','pending_admin_approval')");
-  const users = await pool.query("SELECT COUNT(*) AS count FROM users WHERE role = 'client'");
+  const users = await pool.query("SELECT COUNT(*) AS count FROM users WHERE role = 'client' AND status = 'active'");
   const overdue = await pool.query("SELECT COUNT(*) AS count FROM bills WHERE due_date < CURRENT_DATE AND status IN ('unpaid','pending_payment','pending_verification','pending_admin_approval')");
   const pendingTransactions = await pool.query("SELECT COUNT(*) AS count FROM payment_transactions WHERE status = 'pending'");
   res.json({
@@ -661,13 +683,23 @@ app.get('/api/admin/clients', authenticateToken, requireRole('admin', 'checker')
   res.json(result.rows);
 });
 
+app.get('/api/admin/accounts', authenticateToken, requireRole('admin'), async (_req, res) => {
+  const result = await pool.query(`
+    SELECT u.id, u.account_number, u.name, u.email, u.phone, u.address, u.role, u.status,
+           m.previous_reading, m.current_reading
+    FROM users u LEFT JOIN meters m ON u.id = m.user_id
+    WHERE u.role IN ('client', 'checker') ORDER BY u.role, u.name
+  `);
+  res.json(result.rows);
+});
+
 app.post('/api/admin/accounts', authenticateToken, requireRole('admin'), async (req, res) => {
   const client = await pool.connect();
   try {
     const name = cleanText(req.body.name, 100);
     const email = cleanText(req.body.email, 254).toLowerCase();
     const role = ['client', 'checker'].includes(req.body.role) ? req.body.role : 'client';
-    const password = String(req.body.password || 'Welcome123!');
+    const password = String(req.body.password || '');
     const phone = cleanText(req.body.phone, 30);
     const address = cleanText(req.body.address, 300);
     if (!name || !isValidEmail(email)) return res.status(400).json({ error: 'A valid name and email are required' });
@@ -681,8 +713,8 @@ app.post('/api/admin/accounts', authenticateToken, requireRole('admin'), async (
       return res.status(409).json({ error: 'Email is already registered' });
     }
     const accountNumber = role === 'checker'
-      ? `CHECK-${Date.now().toString().slice(-6)}`
-      : `HF-${Math.floor(100000 + Math.random() * 900000)}`;
+      ? `CHECK-${crypto.randomInt(100000, 1000000)}`
+      : `HF-${crypto.randomInt(100000, 1000000)}`;
     const hash = await bcrypt.hash(password, 12);
     const result = await client.query(
       `INSERT INTO users (account_number,name,email,password_hash,role,phone,address,status)
@@ -710,14 +742,18 @@ app.post('/api/admin/accounts', authenticateToken, requireRole('admin'), async (
 });
 
 app.patch('/api/admin/accounts/:userId/status', authenticateToken, requireRole('admin'), async (req, res) => {
+  const userId = Number(req.params.userId);
+  if (!Number.isInteger(userId) || userId <= 0) {
+    return res.status(400).json({ error: 'Invalid account identifier' });
+  }
   const status = ['active', 'suspended', 'inactive'].includes(req.body.status) ? req.body.status : null;
   if (!status) return res.status(400).json({ error: 'Invalid account status' });
   const result = await pool.query(
-    'UPDATE users SET status = $1 WHERE id = $2 AND role = $3 RETURNING id,account_number,name,email,status',
-    [status, req.params.userId, 'client']
+    "UPDATE users SET status = $1 WHERE id = $2 AND role IN ('client', 'checker') RETURNING id,account_number,name,email,status,role",
+    [status, userId]
   );
-  if (!result.rows.length) return res.status(404).json({ error: 'Client account not found' });
-  await writeAudit(req.user.id, 'account_status_changed', 'user', req.params.userId, { status });
+  if (!result.rows.length) return res.status(404).json({ error: 'Account not found' });
+  await writeAudit(req.user.id, 'account_status_changed', 'user', userId, { status });
   res.json({ success: true, account: result.rows[0] });
 });
 
@@ -754,6 +790,12 @@ app.delete('/api/admin/accounts/:userId', authenticateToken, requireRole('admin'
         role: target.rows[0].role
       }]
     );
+    await client.query('UPDATE audit_logs SET actor_id = NULL WHERE actor_id = $1', [userId]);
+    await client.query('UPDATE bills SET checker_id = NULL WHERE checker_id = $1', [userId]);
+    await client.query('UPDATE meter_readings SET checker_id = NULL WHERE checker_id = $1', [userId]);
+    await client.query('UPDATE payment_transactions SET reviewed_by = NULL WHERE reviewed_by = $1', [userId]);
+    await client.query('UPDATE service_notices SET created_by = NULL WHERE created_by = $1', [userId]);
+    await client.query('UPDATE notifications SET created_by = NULL WHERE created_by = $1', [userId]);
     await client.query('DELETE FROM users WHERE id=$1', [userId]);
     await client.query('COMMIT');
     res.json({ success: true });
@@ -779,6 +821,10 @@ app.get('/api/admin/transactions', authenticateToken, requireRole('admin'), asyn
 });
 
 app.patch('/api/admin/bills/:billId', authenticateToken, requireRole('admin'), async (req, res) => {
+  const billId = Number(req.params.billId);
+  if (!Number.isInteger(billId) || billId <= 0) {
+    return res.status(400).json({ error: 'Invalid bill identifier' });
+  }
   const adjustment = Number(req.body.amountAdjustment || 0);
   const reason = cleanText(req.body.reason, 500);
   if (!Number.isFinite(adjustment) || adjustment < -1000000 || adjustment > 1000000) {
@@ -792,23 +838,27 @@ app.patch('/api/admin/bills/:billId', authenticateToken, requireRole('admin'), a
          total_amount = GREATEST(0, total_amount - amount_adjustment + $1)
      WHERE id = $3 AND status IN ('unpaid','pending_payment','pending_admin_approval')
      RETURNING *`,
-    [adjustment, reason, req.params.billId]
+    [adjustment, reason, billId]
   );
   if (!result.rows.length) return res.status(404).json({ error: 'Adjustable bill not found' });
-  await writeAudit(req.user.id, 'bill_adjusted', 'bill', req.params.billId, { adjustment, reason });
+  await writeAudit(req.user.id, 'bill_adjusted', 'bill', billId, { adjustment, reason });
   res.json({ success: true, bill: result.rows[0] });
 });
 
 app.post('/api/admin/bills/:billId/cancel', authenticateToken, requireRole('admin'), async (req, res) => {
+  const billId = Number(req.params.billId);
+  if (!Number.isInteger(billId) || billId <= 0) {
+    return res.status(400).json({ error: 'Invalid bill identifier' });
+  }
   const reason = cleanText(req.body.reason, 500);
   if (!reason) return res.status(400).json({ error: 'Cancellation reason is required' });
   const result = await pool.query(
     `UPDATE bills SET status = 'cancelled', cancelled_at = NOW(), notes = $1
-     WHERE id = $2 AND status NOT IN ('approved','cancelled') RETURNING *`,
-    [reason, req.params.billId]
+     WHERE id = $2 AND status IN ('unpaid','pending_payment','pending_admin_approval','rejected') RETURNING *`,
+    [reason, billId]
   );
   if (!result.rows.length) return res.status(404).json({ error: 'Bill cannot be cancelled' });
-  await writeAudit(req.user.id, 'bill_cancelled', 'bill', req.params.billId, { reason });
+  await writeAudit(req.user.id, 'bill_cancelled', 'bill', billId, { reason });
   res.json({ success: true, bill: result.rows[0] });
 });
 
@@ -820,16 +870,17 @@ app.post('/api/admin/bill', authenticateToken, requireRole('admin', 'checker'), 
     return res.status(400).json({ error: 'Meter proof must be a valid JPEG or PNG image' });
   }
   const current = Number(currentReading);
-  if (!Number.isFinite(current) || current < 0) {
+  if (!Number.isFinite(current) || current < 0 || current > 99999999.99
+    || Math.abs(current * 100 - Math.round(current * 100)) > 1e-8) {
     return res.status(400).json({ error: 'Invalid meter reading' });
   }
   if (!billingMonth || !dueDate) {
     return res.status(400).json({ error: 'Billing month and due date are required' });
   }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || Number.isNaN(Date.parse(dueDate))) {
+  if (!isValidDateOnly(dueDate)) {
     return res.status(400).json({ error: 'Invalid due date' });
   }
-  if (!Number.isInteger(Number(userId))) {
+  if (!Number.isInteger(Number(userId)) || Number(userId) <= 0) {
     return res.status(400).json({ error: 'Invalid client account' });
   }
   const client = await pool.connect();
@@ -855,11 +906,27 @@ app.post('/api/admin/bill', authenticateToken, requireRole('admin', 'checker'), 
       await client.query('ROLLBACK');
       return res.status(400).json({ error: 'Reading cannot be lower than the current meter index' });
     }
+    const pendingReading = await client.query(
+      "SELECT id FROM bills WHERE user_id=$1 AND status='pending_admin_approval' LIMIT 1",
+      [userId]
+    );
+    if (pendingReading.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Submit the next reading after the current reading is reviewed' });
+    }
     const duplicate = await client.query(
-      'SELECT id FROM meter_readings WHERE user_id=$1 AND billing_month=$2 LIMIT 1',
+      'SELECT id,status FROM meter_readings WHERE user_id=$1 AND billing_month=$2 FOR UPDATE',
       [userId, billingMonth]
     );
-    if (duplicate.rows.length) {
+    const existingBill = await client.query(
+      'SELECT id,status FROM bills WHERE user_id=$1 AND billing_month=$2 FOR UPDATE',
+      [userId, billingMonth]
+    );
+    const retryRejectedReading = duplicate.rows.length === 1
+      && duplicate.rows[0].status === 'rejected'
+      && existingBill.rows.length === 1
+      && existingBill.rows[0].status === 'rejected';
+    if ((duplicate.rows.length || existingBill.rows.length) && !retryRejectedReading) {
       await client.query('ROLLBACK');
       return res.status(409).json({ error: 'A reading already exists for this billing cycle' });
     }
@@ -870,25 +937,56 @@ app.post('/api/admin/bill', authenticateToken, requireRole('admin', 'checker'), 
     const rate = Number(tariff.rows[0]?.rate_per_m3 ?? RATE_PER_M3);
     const minimum = Number(tariff.rows[0]?.minimum_charge ?? 0);
     const amount = Math.max(minimum, consumption * rate);
+    if (!Number.isFinite(amount) || amount > 99999999.99) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Calculated bill amount exceeds the supported limit' });
+    }
     await client.query(
       'UPDATE meters SET previous_reading=$1,current_reading=$2 WHERE user_id=$3',
       [previous, current, userId]
     );
+    if (retryRejectedReading) {
+      await client.query(
+        `UPDATE meter_readings
+         SET previous_reading=$1,current_reading=$2,consumption=$3,proof_data=$4,
+             checker_id=$5,due_date=$6,status='pending'
+         WHERE id=$7`,
+        [previous, current, consumption, meterProofData || null, req.user.id, dueDate, duplicate.rows[0].id]
+      );
+    } else {
+      await client.query(
+        `INSERT INTO meter_readings
+         (meter_id,user_id,previous_reading,current_reading,consumption,proof_data,checker_id,billing_month,due_date,status)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'pending')`,
+        [meter.id, userId, previous, current, consumption, meterProofData || null, req.user.id, billingMonth, dueDate]
+      );
+    }
+    let result;
+    if (retryRejectedReading) {
+      result = await client.query(
+        `UPDATE bills
+         SET previous_reading=$1,current_reading=$2,consumption=$3,total_amount=$4,
+             status='pending_admin_approval',due_date=$5,checker_id=$6,meter_proof_data=$7,
+             rejection_reason=NULL,cancelled_at=NULL,notes=NULL
+         WHERE id=$8 RETURNING *`,
+        [previous, current, consumption, amount, dueDate, req.user.id, meterProofData || null, existingBill.rows[0].id]
+      );
+    } else {
+      const billNumber = `BILL-${crypto.randomUUID()}`;
+      result = await client.query(
+        `INSERT INTO bills
+         (bill_number,user_id,billing_month,previous_reading,current_reading,consumption,total_amount,status,due_date,checker_id,meter_proof_data)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'pending_admin_approval',$8,$9,$10) RETURNING *`,
+        [billNumber, userId, billingMonth, previous, current, consumption, amount, dueDate, req.user.id, meterProofData || null]
+      );
+    }
     await client.query(
-      `INSERT INTO meter_readings
-       (meter_id,user_id,previous_reading,current_reading,consumption,proof_data,checker_id,billing_month,due_date,status)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'approved')`,
-      [meter.id, userId, previous, current, consumption, meterProofData || null, req.user.id, billingMonth, dueDate]
-    );
-    const billNumber = `BILL-${Date.now()}`;
-    const result = await client.query(
-      `INSERT INTO bills
-       (bill_number,user_id,billing_month,previous_reading,current_reading,consumption,total_amount,status,due_date,checker_id,meter_proof_data)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,'pending_admin_approval',$8,$9,$10) RETURNING *`,
-      [billNumber, userId, billingMonth, previous, current, consumption, amount, dueDate, req.user.id, meterProofData || null]
+      'INSERT INTO audit_logs (actor_id,action,entity_type,entity_id,details) VALUES ($1,$2,$3,$4,$5)',
+      [req.user.id, 'meter_reading_posted', 'bill', String(result.rows[0].id), {
+        userId, previous, current, consumption, amount
+      }]
     );
     await client.query('COMMIT');
-    await writeAudit(req.user.id, 'meter_reading_posted', 'bill', result.rows[0].id, { userId, previous, current, consumption, amount });
     res.status(201).json({ success: true, bill: result.rows[0] });
   } catch (error) {
     await client.query('ROLLBACK');
@@ -920,6 +1018,10 @@ app.get('/api/admin/pending-payments', authenticateToken, requireRole('admin'), 
 
 app.post('/api/admin/verify-payment/:billId', authenticateToken, requireRole('admin'), async (req, res) => {
   const status = req.body.status;
+  const billId = Number(req.params.billId);
+  if (!Number.isInteger(billId) || billId <= 0) {
+    return res.status(400).json({ error: 'Invalid bill identifier' });
+  }
   const reason = cleanText(req.body.reason || 'Unspecified system validation failure', 500);
   if (status !== 'approved' && status !== 'rejected') {
     return res.status(400).json({ error: 'Status must be approved or rejected' });
@@ -928,30 +1030,43 @@ app.post('/api/admin/verify-payment/:billId', authenticateToken, requireRole('ad
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const bill = await client.query('SELECT status FROM bills WHERE id = $1 FOR UPDATE', [req.params.billId]);
+    const bill = await client.query(
+      'SELECT status,user_id,billing_month,previous_reading FROM bills WHERE id = $1 FOR UPDATE',
+      [billId]
+    );
     if (!bill.rows.length) {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Bill not found' });
     }
 
     const current = bill.rows[0].status;
+    if (!['pending_admin_approval', 'pending_verification'].includes(current)) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Bill is no longer awaiting verification' });
+    }
     let nextStatus;
     if (status === 'approved') {
       nextStatus = current === 'pending_admin_approval' ? 'pending_payment'
         : current === 'pending_verification' ? 'approved' : current;
       await client.query(
         'UPDATE bills SET status = $1, rejection_reason = NULL WHERE id = $2',
-        [nextStatus, req.params.billId]
+        [nextStatus, billId]
       );
+      if (current === 'pending_admin_approval') {
+        await client.query(
+          "UPDATE meter_readings SET status='approved' WHERE user_id=$1 AND billing_month=$2",
+          [bill.rows[0].user_id, bill.rows[0].billing_month]
+        );
+      }
       if (current === 'pending_verification') {
         await client.query(
           'UPDATE bills SET paid_at = NOW() WHERE id = $1',
-          [req.params.billId]
+          [billId]
         );
         await client.query(
           `UPDATE payment_transactions SET status = 'approved', reviewed_by = $1, reviewed_at = NOW()
            WHERE bill_id = $2 AND status = 'pending'`,
-          [req.user.id, req.params.billId]
+          [req.user.id, billId]
         );
       }
     } else {
@@ -960,14 +1075,33 @@ app.post('/api/admin/verify-payment/:billId', authenticateToken, requireRole('ad
         : 'rejected';
       await client.query(
         'UPDATE bills SET status = $1, rejection_reason = $2 WHERE id = $3',
-        [nextStatus, reason, req.params.billId]
+        [nextStatus, reason, billId]
       );
+      if (current === 'pending_admin_approval') {
+        await client.query(
+          "UPDATE meter_readings SET status='rejected' WHERE user_id=$1 AND billing_month=$2",
+          [bill.rows[0].user_id, bill.rows[0].billing_month]
+        );
+        await client.query(
+          `UPDATE meters SET previous_reading=$1,current_reading=$1 WHERE user_id=$2`,
+          [bill.rows[0].previous_reading, bill.rows[0].user_id]
+        );
+      }
       await client.query(
         `UPDATE payment_transactions SET status = 'rejected', reviewed_by = $1, reviewed_at = NOW()
          WHERE bill_id = $2 AND status = 'pending'`,
-        [req.user.id, req.params.billId]
+        [req.user.id, billId]
       );
     }
+    await client.query(
+      'INSERT INTO audit_logs (actor_id,action,entity_type,entity_id,details) VALUES ($1,$2,$3,$4,$5)',
+      [req.user.id, 'bill_verification', 'bill', String(billId), {
+        decision: status,
+        previousStatus: current,
+        nextStatus,
+        reason: status === 'rejected' ? reason : null
+      }]
+    );
     await client.query('COMMIT');
     res.json({ success: true, status: nextStatus });
   } catch (err) {
@@ -982,7 +1116,7 @@ app.get('/api/admin/history', authenticateToken, requireRole('admin'), async (_r
   const result = await pool.query(`
     SELECT b.*, u.name, u.account_number
     FROM bills b JOIN users u ON u.id = b.user_id
-    WHERE b.status IN ('approved','rejected') ORDER BY b.created_at DESC
+    WHERE b.status IN ('approved','rejected','cancelled') ORDER BY b.created_at DESC
   `);
   res.json(result.rows);
 });
@@ -990,6 +1124,12 @@ app.get('/api/admin/history', authenticateToken, requireRole('admin'), async (_r
 app.get('/api/admin/report', authenticateToken, requireRole('admin'), async (req, res) => {
   const from = String(req.query.from || '').trim();
   const to = String(req.query.to || '').trim();
+  if ((from && !isValidDateOnly(from)) || (to && !isValidDateOnly(to))) {
+    return res.status(400).json({ error: 'Report dates must be valid calendar dates' });
+  }
+  if (from && to && from > to) {
+    return res.status(400).json({ error: 'Report start date must not be after the end date' });
+  }
   const conditions = [];
   const params = [];
   if (from) { params.push(from); conditions.push(`b.created_at >= $${params.length}::date`); }
@@ -1010,18 +1150,26 @@ app.get('/api/admin/tariffs', authenticateToken, requireRole('admin'), async (_r
 });
 
 app.put('/api/admin/tariffs/:tariffId', authenticateToken, requireRole('admin'), async (req, res) => {
+  const tariffId = Number(req.params.tariffId);
+  if (!Number.isInteger(tariffId) || tariffId <= 0) {
+    return res.status(400).json({ error: 'Invalid tariff identifier' });
+  }
+  if (req.body.ratePerM3 == null || String(req.body.ratePerM3).trim() === '') {
+    return res.status(400).json({ error: 'Tariff rate is required' });
+  }
   const rate = Number(req.body.ratePerM3);
-  const minimum = Number(req.body.minimumCharge || 0);
-  if (!Number.isFinite(rate) || rate < 0 || !Number.isFinite(minimum) || minimum < 0) {
+  const minimum = Number(req.body.minimumCharge ?? 0);
+  if (!Number.isFinite(rate) || rate < 0 || rate > 99999999.99
+    || !Number.isFinite(minimum) || minimum < 0 || minimum > 99999999.99) {
     return res.status(400).json({ error: 'Invalid tariff values' });
   }
   const result = await pool.query(
     `UPDATE tariffs SET rate_per_m3=$1,minimum_charge=$2,updated_at=NOW()
      WHERE id=$3 RETURNING *`,
-    [rate, minimum, req.params.tariffId]
+    [rate, minimum, tariffId]
   );
   if (!result.rows.length) return res.status(404).json({ error: 'Tariff not found' });
-  await writeAudit(req.user.id, 'tariff_updated', 'tariff', req.params.tariffId, { rate, minimum });
+  await writeAudit(req.user.id, 'tariff_updated', 'tariff', tariffId, { rate, minimum });
   res.json({ success: true, tariff: result.rows[0] });
 });
 
@@ -1043,6 +1191,10 @@ app.get('/api/notifications', authenticateToken, async (req, res) => {
 });
 
 app.patch('/api/notifications/:notificationId/read', authenticateToken, async (req, res) => {
+  const notificationId = Number(req.params.notificationId);
+  if (!Number.isInteger(notificationId) || notificationId <= 0) {
+    return res.status(400).json({ error: 'Invalid notification identifier' });
+  }
   await pool.query(`
     INSERT INTO notification_reads (notification_id, user_id)
     SELECT n.id, $1
@@ -1051,7 +1203,7 @@ app.patch('/api/notifications/:notificationId/read', authenticateToken, async (r
       AND (n.target_role = 'all' OR n.target_role = $3)
       AND (n.target_user_id IS NULL OR n.target_user_id = $1)
     ON CONFLICT (notification_id, user_id) DO UPDATE SET read_at = NOW()
-  `, [req.user.id, req.params.notificationId, req.user.role]);
+  `, [req.user.id, notificationId, req.user.role]);
   res.json({ success: true });
 });
 
@@ -1087,7 +1239,7 @@ app.post('/api/admin/notices', authenticateToken, requireRole('admin'), async (r
     ? req.body.targetRole : 'all';
   const endsAt = req.body.endsAt ? String(req.body.endsAt) : null;
   if (!title || !message) return res.status(400).json({ error: 'Title and message are required' });
-  if (endsAt && Number.isNaN(Date.parse(endsAt))) {
+  if (endsAt && !Number.isFinite(Date.parse(endsAt))) {
     return res.status(400).json({ error: 'Invalid notice expiry date' });
   }
   const client = await pool.connect();

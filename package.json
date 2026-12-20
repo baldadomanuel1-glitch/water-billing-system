@@ -4,11 +4,11 @@
   "description": "",
   "main": "server.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node scripts/check-syntax.js",
     "start": "node server.js",
     "setup:postgres": "powershell -ExecutionPolicy Bypass -File ./scripts/setup-local-postgres.ps1",
     "reset:admin": "node scripts/reset-admin-password.js",
-    "reset:accounts": "node scripts/reset-admin-password.js"
+    "reset:accounts": "node scripts/reset-admin-password.js --all"
   },
   "keywords": [],
   "author": "",

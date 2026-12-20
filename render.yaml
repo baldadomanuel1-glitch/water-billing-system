@@ -15,6 +15,10 @@ services:
         value: admin@water.com
       - key: ADMIN_PASSWORD
         generateValue: true
+      - key: CHECKER_EMAIL
+        value: checker@water.com
+      - key: CHECKER_PASSWORD
+        generateValue: true
       - key: DATABASE_URL
         fromDatabase:
           name: hydroflow-postgres
